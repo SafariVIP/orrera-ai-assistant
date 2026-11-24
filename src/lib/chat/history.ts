@@ -1,0 +1,33 @@
+import { MAX_MESSAGE_CHARS } from "@/config/capabilities";
+import type { Message } from "./types";
+
+export const MAX_HISTORY_MESSAGES = 100;
+
+export type HistoryMessage = { role: "user" | "model"; content: string };
+
+/**
+ * Converts stored messages into the request shape of POST /api/chat.
+ * - failed / empty / in-flight assistant messages are skipped
+ * - consecutive messages of the same role are merged (Gemini expects alternation)
+ * - each entry is capped to the server's per-message limit, the list to 100 entries
+ * - the list always starts with a user message
+ */
+export function buildHistory(messages: readonly Message[]): HistoryMessage[] {
+  const out: HistoryMessage[] = [];
+  for (const m of messages) {
+    const text = m.text.trim();
+    if (!text) continue;
+    if (m.role === "assistant" && m.status !== "done" && m.status !== "stopped") continue;
+    const role = m.role === "user" ? "user" : "model";
+    const content = text.slice(0, MAX_MESSAGE_CHARS);
+    const last = out[out.length - 1];
+    if (last && last.role === role) {
+      last.content = `${last.content}\n\n${content}`.slice(0, MAX_MESSAGE_CHARS);
+    } else {
+      out.push({ role, content });
+    }
+  }
+  let list = out.length > MAX_HISTORY_MESSAGES ? out.slice(out.length - MAX_HISTORY_MESSAGES) : out;
+  while (list.length > 0 && list[0]?.role !== "user") list = list.slice(1);
+  return list;
+}

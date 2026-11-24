@@ -2,14 +2,15 @@
 
 A full-featured AI assistant platform powered by Google Gemini, built on Next.js (App Router), Supabase and the Google Gen AI SDK.
 
-> **Status:** Part 1 — foundation. See [PROJECT_STATUS.md](PROJECT_STATUS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status:** Part 2 — premium UI (code complete, awaiting local verification). See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the sign-off checklist and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Stack
 
 | Concern | Choice |
 | --- | --- |
 | Framework | Next.js 16 (App Router, `proxy.ts`), React 19, TypeScript (strict) |
-| Styling / UI | Tailwind CSS v4, shadcn/ui (new-york), Lucide, Motion (`motion/react`, formerly Framer Motion) |
+| Styling / UI | Tailwind CSS v4, Radix UI primitives, shadcn-style components (`src/components/ui`), Lucide icons, Motion (`motion/react`, formerly Framer Motion) |
+| Chat rendering | `react-markdown` + `remark-gfm` (no raw HTML), `highlight.js` core with a small language set |
 | AI | `@google/genai` (Google Gen AI SDK), server-side only |
 | Data / Auth / Files | Supabase (Postgres + RLS, Auth via `@supabase/ssr`, Storage) |
 | Validation | Zod 4 |
@@ -37,6 +38,14 @@ curl http://localhost:3000/api/health
 
 The dev server runs even before Supabase or Gemini are configured: the health check reports what is missing.
 
+### Review the interface without any backend
+
+In development the whole interface runs without Supabase or Gemini ("UI preview mode"). Start the dev server and open http://localhost:3000. It switches on automatically while Supabase is not configured, loads clearly labelled sample conversations, and turns replies off with an honest notice.
+
+- `UI_PREVIEW=1` in `.env.local` forces it on (even with Supabase configured); `UI_PREVIEW=0` forces it off.
+- It can never be active in a production build, whatever the environment says (`src/lib/preview.ts`).
+- Sample data can be removed in Settings → Data.
+
 ### Database
 
 Hosted project: create a project at supabase.com, then run `supabase link` and `supabase db push`, or paste `supabase/migrations/0001_foundation.sql` into the SQL editor.
@@ -56,9 +65,29 @@ See [.env.example](.env.example). Rules:
 | Script | Purpose |
 | --- | --- |
 | `dev` / `build` / `start` | Next.js |
-| `typecheck` / `lint` / `check` | Static checks |
+| `typecheck` / `lint` | Static checks |
+| `test` | Unit tests (`tsx --test`): conversation store, streaming, SSE parsing, search, grouping, attachments |
+| `check` | `typecheck` + `lint` + `test` |
 | `check:gemini` | Lists models available to your key and test-calls the default model |
 | `db:types` | Regenerates Supabase types from the local database |
+
+## Product name and branding
+
+The name **Orrery** is a placeholder. Change `BRAND.name` (and, if you like, `tagline`) in `src/config/brand.ts` and the wordmark, titles, composer placeholder, metadata and login screen follow. The brand mark (`src/components/brand/brand-mark.tsx`) does not depend on the name; the favicon is `src/app/icon.svg`. Local storage keys use `BRAND.storageNamespace`, so renaming does not reset anyone's saved data.
+
+## Interface overview
+
+| Area | Where |
+| --- | --- |
+| Design tokens (light "Paper", dark "Obsidian", jade + amber accents) | `src/app/globals.css` |
+| Primitives (button, modal, menu, tooltip, segmented, switch, toast, …) | `src/components/ui/` |
+| App shell (sidebar, drawer, top bar, command palette) | `src/components/shell/` |
+| Home, composer, messages, Markdown, code blocks | `src/components/chat/` |
+| Projects, Library, Explore, Settings, Login | `src/components/pages/`, `src/app/(app)/`, `src/app/(auth)/` |
+| Conversation store (localStorage today, Supabase later) | `src/lib/chat/store.ts` |
+| What the UI may promise today (files, web search, dictation) | `src/config/capabilities.ts` |
+
+Keyboard: `⌘/Ctrl+K` search, `⌘/Ctrl+Shift+O` new chat, `⌘/Ctrl+B` sidebar, `?` shortcut list.
 
 ## Documentation
 

@@ -1,16 +1,20 @@
 import type { Metadata } from "next";
+import { LoginScreen } from "@/components/pages/login-screen";
+import { tryPublicEnv } from "@/lib/env/public";
+import { isUiPreview } from "@/lib/preview";
+import { safeRedirectPath } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Sign in" };
+export const dynamic = "force-dynamic";
 
-/** Placeholder. Email magic link + Google OAuth sign-in is built in Part 2. */
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+  const { next, error } = await searchParams;
   return (
-    <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-3 px-6">
-      <h1 className="text-xl font-semibold">Sign in</h1>
-      <p className="text-sm text-muted-foreground">
-        Sign-in is set up in the next phase. Auth plumbing (session refresh, route protection,
-        callback) is already in place.
-      </p>
-    </main>
+    <LoginScreen
+      configured={tryPublicEnv() !== null}
+      preview={isUiPreview()}
+      next={safeRedirectPath(next)}
+      callbackFailed={error === "auth_callback"}
+    />
   );
 }

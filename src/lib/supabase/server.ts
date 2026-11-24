@@ -38,7 +38,7 @@ export async function createClient() {
 
 export type ServerSupabase = Awaited<ReturnType<typeof createClient>>;
 
-export type AuthUser = { id: string; email: string | null };
+export type AuthUser = { id: string; email: string | null; name: string | null; avatarUrl: string | null };
 
 /**
  * Verified identity for the current request. getClaims() validates the JWT
@@ -48,5 +48,12 @@ export async function getAuthUser(supabase: ServerSupabase): Promise<AuthUser | 
   const { data, error } = await supabase.auth.getClaims();
   const claims = data?.claims;
   if (error || !claims?.sub) return null;
-  return { id: claims.sub, email: typeof claims.email === "string" ? claims.email : null };
+  const meta = (claims as { user_metadata?: Record<string, unknown> }).user_metadata;
+  const text = (key: string) => (typeof meta?.[key] === "string" && meta[key] ? (meta[key] as string) : null);
+  return {
+    id: claims.sub,
+    email: typeof claims.email === "string" ? claims.email : null,
+    name: text("full_name") ?? text("name"),
+    avatarUrl: text("avatar_url") ?? text("picture"),
+  };
 }

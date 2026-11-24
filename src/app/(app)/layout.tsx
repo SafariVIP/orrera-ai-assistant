@@ -1,21 +1,46 @@
 import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
+import { AppShell } from "@/components/shell/app-shell";
+import { SetupRequired } from "@/components/shell/setup-required";
+import { getModelChoices } from "@/lib/ai/model-choices";
+import type { ServiceStatus, ShellUser } from "@/lib/chat/types";
+import { isGeminiConfigured } from "@/lib/env/server";
 import { tryPublicEnv } from "@/lib/env/public";
-import { createClient, getAuthUser } from "@/lib/supabase/server";
+import { isUiPreview } from "@/lib/preview";
+import { createClient, getAuthUser, type AuthUser } from "@/lib/supabase/server";
+
+// Evaluated on every request: auth state and environment flags must never be cached.
+export const dynamic = "force-dynamic";
+
+const PREVIEW_USER: ShellUser = { name: "Preview user", email: null, avatarUrl: null, preview: true };
+
+function toShellUser(user: AuthUser): ShellUser {
+  const fromEmail = user.email?.split("@")[0]?.replace(/[._-]+/g, " ").trim();
+  const name = user.name ?? (fromEmail ? fromEmail.replace(/\b\w/g, (c) => c.toUpperCase()) : "You");
+  return { name, email: user.email, avatarUrl: user.avatarUrl, preview: false };
+}
 
 /**
  * Authenticated area. The proxy already redirects signed-out users; this
- * server-side check is defense in depth.
+ * server-side check is defense in depth. UI preview mode (development only)
+ * renders the shell with a stand-in profile so the interface can be reviewed.
  */
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  if (!tryPublicEnv()) {
-    return (
-      <main className="mx-auto max-w-md px-6 py-12 text-sm text-muted-foreground">
-        Supabase is not configured yet. Add the Supabase values to .env.local and restart the dev server.
-      </main>
-    );
+export default async function AppLayout({ children }: { children: ReactNode }) {
+  const preview = isUiPreview();
+  const status: ServiceStatus = { preview, supabase: tryPublicEnv() !== null, gemini: isGeminiConfigured() };
+
+  let user = PREVIEW_USER;
+  if (!preview) {
+    if (!status.supabase) return <SetupRequired />;
+    const supabase = await createClient();
+    const authUser = await getAuthUser(supabase);
+    if (!authUser) redirect("/login");
+    user = toShellUser(authUser);
   }
-  const supabase = await createClient();
-  const user = await getAuthUser(supabase);
-  if (!user) redirect("/login");
-  return <div className="min-h-dvh">{children}</div>;
+
+  return (
+    <AppShell user={user} models={getModelChoices()} status={status}>
+      {children}
+    </AppShell>
+  );
 }

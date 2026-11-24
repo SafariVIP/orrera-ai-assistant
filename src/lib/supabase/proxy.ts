@@ -1,21 +1,26 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { tryPublicEnv } from "@/lib/env/public";
+import { isUiPreview } from "@/lib/preview";
 
 /** Pages that require a signed-in user. API routes enforce auth themselves. */
-const PROTECTED_PREFIXES = ["/chat", "/settings", "/files", "/projects"];
+const PROTECTED_PREFIXES = ["/chat", "/projects", "/library", "/explore", "/settings", "/files"];
 
 function isProtected(pathname: string) {
-  return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  // "/" is the workspace home and is protected too.
+  return pathname === "/" || PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
 /**
  * Refreshes the Supabase session cookie on every request and redirects
- * signed-out users away from protected pages. If Supabase is not configured
- * yet, requests pass through so the dev server still runs.
+ * signed-out users away from protected pages (and signed-in users away from the
+ * login page). If Supabase is not configured yet, requests pass through so the
+ * dev server still runs.
  */
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
+  // UI preview (development only, see src/lib/preview.ts) skips the auth redirect so the interface can be reviewed.
+  if (isUiPreview()) return response;
   const env = tryPublicEnv();
   if (!env) return response;
 
@@ -46,6 +51,13 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", request.nextUrl.pathname);
+    return NextResponse.redirect(url);
+  }
+
+  if (signedIn && request.nextUrl.pathname === "/login") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 

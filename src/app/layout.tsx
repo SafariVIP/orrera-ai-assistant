@@ -1,26 +1,46 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { ReactNode } from "react";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
+import { BRAND } from "@/config/brand";
+import { ThemeScript } from "@/lib/theme/theme-script";
 import "./globals.css";
 
-const sans = Geist({ subsets: ["latin"], variable: "--font-sans" });
-const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
+const sans = Geist({ subsets: ["latin"], variable: "--font-geist-sans", display: "swap" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" });
+const display = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-instrument-serif",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
-  title: { default: "Gemini Assistant", template: "%s · Gemini Assistant" },
-  description: "AI assistant platform powered by Google Gemini.",
+  title: { default: BRAND.name, template: `%s · ${BRAND.name}` },
+  description: BRAND.description,
+  applicationName: BRAND.name,
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
+    { media: "(prefers-color-scheme: light)", color: "#faf9f7" },
+    { media: "(prefers-color-scheme: dark)", color: "#0c0d10" },
   ],
+  colorScheme: "light dark",
+  viewportFit: "cover",
+  // Keep the composer above the on-screen keyboard on Android Chrome.
+  interactiveWidget: "resizes-content",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${sans.variable} ${mono.variable} min-h-dvh bg-background font-sans text-foreground antialiased`}>
+      <head>
+        <ThemeScript />
+      </head>
+      <body
+        className={`${sans.variable} ${mono.variable} ${display.variable} min-h-dvh bg-background font-sans text-foreground antialiased`}
+      >
         {children}
       </body>
     </html>

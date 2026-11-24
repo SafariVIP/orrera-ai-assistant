@@ -3,15 +3,12 @@ import "server-only";
 import type { Content } from "@google/genai";
 import { getGenAI } from "@/lib/ai/client";
 import { toAppError } from "@/lib/ai/errors";
+import type { ChatStreamEvent } from "@/lib/chat/events";
 import { logger } from "@/lib/logger";
 import type { ChatMessage } from "@/lib/validation/chat";
 
-/** Events sent to the browser as Server-Sent Events. */
-export type ChatStreamEvent =
-  | { type: "start"; model: string; requestId: string }
-  | { type: "text"; text: string }
-  | { type: "done"; usage?: { inputTokens?: number; outputTokens?: number }; finishReason?: string }
-  | { type: "error"; code: string; message: string };
+/** Events sent to the browser as Server-Sent Events (shared definition: src/lib/chat/events.ts). */
+export type { ChatStreamEvent };
 
 function toContents(messages: ChatMessage[]): Content[] {
   return messages.map((m) => ({ role: m.role, parts: [{ text: m.content }] }));
