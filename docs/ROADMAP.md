@@ -4,6 +4,8 @@ Each part ends with verification (typecheck, lint, build, manual test) and an up
 
 > **Re-scoping note.** Part 2 was executed as the **interface phase** (design system, shell, home, chat surface, Projects, Library, Explore, Settings, login screens). The table below is the original plan; read the Part 2 row as follows. Built (UI plus local persistence): sidebar and conversation list, streaming chat UI with Markdown and code rendering, stop/regenerate, model picker, sign-in screen wired to Supabase, custom instructions and project/workspace instructions sent as `systemInstruction`. **Still open from the original Part 2:** server-side persistence of conversations and messages (tables and RLS already exist) and verifying sign-in against a live Supabase project. Parts 3 onward are unchanged; their UI surfaces (attachment chips, web-search toggle, dictation) already exist and are gated by `src/config/capabilities.ts`.
 
+> The active Part 3 brief supersedes the original Part 3 row below: Part 3 is the real server-side Gemini chat and SSE streaming phase. File understanding and other later capabilities remain future work.
+
 | Part | Scope | Done when |
 | --- | --- | --- |
 | **1. Foundation** | Architecture, config, env validation, Supabase clients and proxy, AI service skeleton, secure API pipeline, schema + RLS, docs | `npm run check`, `npm run build`, `/api/health` and `npm run check:gemini` pass locally |

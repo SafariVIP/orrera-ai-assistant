@@ -71,6 +71,8 @@ export type ServiceStatus = {
   preview: boolean;
   supabase: boolean;
   gemini: boolean;
+  /** Local development chat uses Gemini directly while history remains in localStorage. */
+  localChat: boolean;
 };
 
 export type ModelChoice = {

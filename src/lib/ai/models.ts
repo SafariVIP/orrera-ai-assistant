@@ -1,11 +1,11 @@
 import "server-only";
 
+import { AppError } from "@/lib/api/errors";
 import { getGenAI } from "@/lib/ai/client";
+import { createModelOptions, resolveConfiguredModel, UnsupportedGeminiModelError, type ModelOption, type ModelTier } from "@/lib/ai/model-config";
 import { serverEnv } from "@/lib/env/server";
 
-export type ModelTier = "default" | "fast";
-
-export type ModelOption = { id: string; tier: ModelTier; label: string };
+export type { ModelOption, ModelTier };
 
 /**
  * Allowlisted models, configured through env because Gemini model IDs change
@@ -13,17 +13,16 @@ export type ModelOption = { id: string; tier: ModelTier; label: string };
  */
 export function getModelOptions(): ModelOption[] {
   const env = serverEnv();
-  const options: ModelOption[] = [
-    { id: env.GEMINI_DEFAULT_MODEL, tier: "default", label: "Balanced" },
-    { id: env.GEMINI_FAST_MODEL, tier: "fast", label: "Fast" },
-  ];
-  return options.filter((o, i) => options.findIndex((x) => x.id === o.id) === i);
+  return createModelOptions(env.GEMINI_DEFAULT_MODEL, env.GEMINI_FAST_MODEL);
 }
 
 export function resolveModel(requested?: string | null): string {
-  const options = getModelOptions();
-  const match = requested ? options.find((o) => o.id === requested) : undefined;
-  return (match ?? options[0]!).id;
+  try {
+    return resolveConfiguredModel(requested, getModelOptions());
+  } catch (error) {
+    if (!(error instanceof UnsupportedGeminiModelError)) throw error;
+    throw new AppError("UNSUPPORTED_MODEL", "The selected model is not available. Choose one of the listed models.");
+  }
 }
 
 export type RemoteModel = {

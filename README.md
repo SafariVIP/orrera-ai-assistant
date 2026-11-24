@@ -2,7 +2,7 @@
 
 A full-featured AI assistant platform powered by Google Gemini, built on Next.js (App Router), Supabase and the Google Gen AI SDK.
 
-> **Status:** Part 2 — premium UI (code complete, awaiting local verification). See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the sign-off checklist and [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status:** Part 3 — server-side Gemini chat and streaming. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for verification and known limitations.
 
 ## Stack
 
@@ -22,10 +22,12 @@ Requirements: Node.js 20.9+ (22 recommended, see `.nvmrc`), npm, and optionally 
 
 ```bash
 npm install
-cp .env.example .env.local      # then fill in values
+cp .env.example .env.local      # add GEMINI_API_KEY to this ignored local file
 npm run check:gemini            # verifies the key and the configured model IDs
 npm run dev                     # http://localhost:3000
 ```
+
+`GEMINI_API_KEY` stays server-side. Do not rename it to a `NEXT_PUBLIC_*` variable or commit `.env.local`.
 
 ### Verify the foundation
 
@@ -36,14 +38,15 @@ curl http://localhost:3000/api/health
 # {"status":"ok","checks":{"geminiConfigured":true,"supabaseConfigured":true},...}
 ```
 
-The dev server runs even before Supabase or Gemini are configured: the health check reports what is missing.
+The dev server runs even before Supabase or Gemini are configured: the health check reports what is missing. Supabase is not required for local Part 3 chat; configure `GEMINI_API_KEY` and conversations stay in this browser's localStorage.
 
 ### Review the interface without any backend
 
-In development the whole interface runs without Supabase or Gemini ("UI preview mode"). Start the dev server and open http://localhost:3000. It switches on automatically while Supabase is not configured, loads clearly labelled sample conversations, and turns replies off with an honest notice.
+In development the interface runs without Supabase ("UI preview mode"). Start the dev server and open http://localhost:3000. It switches on automatically while Supabase is not configured and loads clearly labelled sample conversations. With `GEMINI_API_KEY`, local guest chat streams real replies and rate-limits requests by client address; without the key, replies stay off with an honest notice.
 
-- `UI_PREVIEW=1` in `.env.local` forces it on (even with Supabase configured); `UI_PREVIEW=0` forces it off.
+- `UI_PREVIEW=1` in `.env.local` forces it on; `UI_PREVIEW=0` forces it off.
 - It can never be active in a production build, whatever the environment says (`src/lib/preview.ts`).
+- Guest chat is development-only. Production chat uses the existing signed-in route.
 - Sample data can be removed in Settings → Data.
 
 ### Database

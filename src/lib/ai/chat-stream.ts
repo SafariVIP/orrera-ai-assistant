@@ -1,8 +1,10 @@
 import "server-only";
 
 import type { Content } from "@google/genai";
+import { buildProviderSystemInstruction } from "@/lib/ai/instructions";
 import { getGenAI } from "@/lib/ai/client";
 import { toAppError } from "@/lib/ai/errors";
+import { createGeminiEventStream, GEMINI_STREAM_TIMEOUT_MS } from "@/lib/ai/stream-protocol";
 import type { ChatStreamEvent } from "@/lib/chat/events";
 import { logger } from "@/lib/logger";
 import type { ChatMessage } from "@/lib/validation/chat";
@@ -23,52 +25,33 @@ type StreamChatInput = {
 };
 
 /**
- * Streams a Gemini response as SSE. Errors after the stream has started are
- * sent as an "error" event because HTTP headers were already sent.
+ * Streams a real Gemini response as SSE. The API key and provider SDK stay on
+ * the server, and errors after headers are sent use the shared SSE contract.
  */
 export function streamChat(input: StreamChatInput): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: ChatStreamEvent) =>
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      send(controller, { type: "start", model: input.model, requestId: input.requestId });
-      try {
-        const stream = await getGenAI().models.generateContentStream({
+  return createGeminiEventStream({
+    model: input.model,
+    requestId: input.requestId,
+    signal: input.signal,
+    timeoutMs: GEMINI_STREAM_TIMEOUT_MS,
+    generate: (signal) =>
+      getGenAI().models.generateContentStream({
           model: input.model,
           contents: toContents(input.messages),
           config: {
-            systemInstruction: input.systemInstruction,
-            abortSignal: input.signal,
+            systemInstruction: buildProviderSystemInstruction(input.systemInstruction),
+            abortSignal: signal,
           },
-        });
-
-        let usage: { inputTokens?: number; outputTokens?: number } | undefined;
-        let finishReason: string | undefined;
-        for await (const chunk of stream) {
-          const text = chunk.text;
-          if (text) send(controller, { type: "text", text });
-          if (chunk.usageMetadata) {
-            usage = {
-              inputTokens: chunk.usageMetadata.promptTokenCount,
-              outputTokens: chunk.usageMetadata.candidatesTokenCount,
-            };
-          }
-          finishReason = chunk.candidates?.[0]?.finishReason ?? finishReason;
-        }
-        send(controller, { type: "done", usage, finishReason });
-      } catch (err) {
-        const appError = toAppError(err);
-        logger.error("gemini_stream_failed", {
-          requestId: input.requestId,
-          model: input.model,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        send(controller, { type: "error", code: appError.code, message: appError.message });
-      } finally {
-        controller.close();
-      }
+        }),
+    mapError: (error) => {
+      const appError = toAppError(error);
+      logger.error("gemini_stream_failed", {
+        requestId: input.requestId,
+        model: input.model,
+        code: appError.code,
+        errorName: error instanceof Error ? error.name : "unknown",
+      });
+      return { code: appError.code, message: appError.message };
     },
   });
 }

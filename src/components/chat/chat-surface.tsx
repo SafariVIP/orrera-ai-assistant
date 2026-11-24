@@ -134,8 +134,14 @@ export function ChatSurface() {
   const footnote =
     status.preview && !status.supabase ? (
       <span className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
-        <Badge variant="amber">Preview mode</Badge>
-        <span>Replies are off until Supabase and Gemini are configured.</span>
+        <Badge variant="amber">{status.localChat ? "Local chat" : "Preview mode"}</Badge>
+        <span>
+          {status.localChat
+            ? "Replies use Gemini. Conversations stay in this browser."
+            : status.gemini
+              ? "Replies are off in preview mode."
+              : "Add GEMINI_API_KEY to .env.local to enable replies."}
+        </span>
       </span>
     ) : (
       `${BRAND.name} can make mistakes. Check important information.`

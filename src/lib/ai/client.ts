@@ -1,12 +1,17 @@
 import "server-only";
 
 import { GoogleGenAI } from "@google/genai";
+import { AppError } from "@/lib/api/errors";
 import { serverEnv } from "@/lib/env/server";
+import { resolveGeminiCredential } from "@/lib/env/server-config";
 
 let client: GoogleGenAI | undefined;
 
 /** Singleton Google Gen AI client. Server-only: the API key never reaches the browser. */
 export function getGenAI(): GoogleGenAI {
-  if (!client) client = new GoogleGenAI({ apiKey: serverEnv().GEMINI_API_KEY });
+  if (client) return client;
+  const credential = resolveGeminiCredential(serverEnv().GEMINI_API_KEY);
+  if (!credential.configured) throw new AppError("GEMINI_MISSING", "Gemini is not configured. Set GEMINI_API_KEY on the server.");
+  client = new GoogleGenAI({ apiKey: credential.apiKey });
   return client;
 }

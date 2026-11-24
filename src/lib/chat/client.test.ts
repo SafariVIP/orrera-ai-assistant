@@ -30,10 +30,26 @@ test("sends model and system instruction only when provided", async () => {
   let body = "";
   const fetchImpl = (async (_url: string, init?: RequestInit) => {
     body = String(init?.body);
-    return new Response(sse([{ type: "done" }]), { status: 200 });
+    return new Response(sse([{ type: "start", model: "gem", requestId: "r" }, { type: "done" }]), { status: 200 });
   }) as unknown as typeof fetch;
   await collect(streamChat({ messages: [{ role: "user", content: "x" }], model: "gem", fetchImpl }));
   assert.deepEqual(JSON.parse(body), { messages: [{ role: "user", content: "x" }], model: "gem" });
+});
+
+test("reports an interrupted response when the stream closes without completion", async () => {
+  const res = new Response(sse([{ type: "start", model: "m", requestId: "r" }, { type: "text", text: "partial" }]), { status: 200 });
+  await assert.rejects(
+    collect(streamChat({ messages: [{ role: "user", content: "x" }], fetchImpl: fakeFetch(res) })),
+    (err: unknown) => err instanceof ChatClientError && err.code === "STREAM_INTERRUPTED",
+  );
+});
+
+test("rejects malformed and out-of-order stream events", async () => {
+  const res = new Response(sse([{ type: "text", text: "before start" }]), { status: 200 });
+  await assert.rejects(
+    collect(streamChat({ messages: [{ role: "user", content: "x" }], fetchImpl: fakeFetch(res) })),
+    (err: unknown) => err instanceof ChatClientError && err.code === "STREAM_MALFORMED",
+  );
 });
 
 test("maps JSON error bodies to ChatClientError with code and request id", async () => {

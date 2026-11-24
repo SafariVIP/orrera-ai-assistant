@@ -1,4 +1,5 @@
 import { MAX_MESSAGE_CHARS } from "@/config/capabilities";
+import { MAX_CHAT_HISTORY_CHARS } from "@/lib/validation/chat";
 import type { Message } from "./types";
 
 export const MAX_HISTORY_MESSAGES = 100;
@@ -29,5 +30,13 @@ export function buildHistory(messages: readonly Message[]): HistoryMessage[] {
   }
   let list = out.length > MAX_HISTORY_MESSAGES ? out.slice(out.length - MAX_HISTORY_MESSAGES) : out;
   while (list.length > 0 && list[0]?.role !== "user") list = list.slice(1);
+
+  let totalChars = list.reduce((total, message) => total + message.content.length, 0);
+  while (list.length > 1 && totalChars > MAX_CHAT_HISTORY_CHARS) {
+    const removed = list.shift();
+    if (removed) totalChars -= removed.content.length;
+    while (list.length > 0 && list[0]?.role !== "user") list = list.slice(1);
+    totalChars = list.reduce((total, message) => total + message.content.length, 0);
+  }
   return list;
 }

@@ -9,7 +9,7 @@ flowchart LR
   B[Browser<br/>React 19 client components] -->|HTTPS, cookies| P[proxy.ts<br/>session refresh + page guard]
   P --> RSC[Server Components<br/>layouts, pages]
   P --> API[Route Handlers<br/>/api/*]
-  API --> G[authedRoute pipeline<br/>auth, rate limit, size, Zod]
+  API --> G[authedRoute, or dev-only IP-limited guest route]
   G --> AI[AI service<br/>src/lib/ai]
   AI -->|API key, server only| GEM[(Gemini API)]
   G --> DB[(Supabase Postgres<br/>RLS per user)]
@@ -75,7 +75,7 @@ Rule of thumb: `app/` composes, `components/` renders, `lib/` decides. Feature l
 
 ## 4. Backend API architecture
 
-Every authenticated Route Handler is wrapped in `authedRoute()` (`src/lib/api/route.ts`):
+Authenticated Route Handlers use `authedRoute()` (`src/lib/api/route.ts`):
 
 1. Generate a request id (returned as `x-request-id`).
 2. Create a per-request Supabase server client and verify identity with `auth.getClaims()` (validates the JWT signature; `getSession()` is never trusted on the server).
@@ -84,6 +84,8 @@ Every authenticated Route Handler is wrapped in `authedRoute()` (`src/lib/api/ro
 5. Run the handler; convert any thrown error into a safe JSON error.
 
 Server Actions, if used later, must apply the same checks.
+
+When Supabase is not configured, `/api/chat` uses `publicRoute()` only in development. It applies body-size and Zod validation, rate-limits by proxy-provided client address, and returns the same request ID/error contract. Production remains behind the authenticated route. Conversation data stays in the browser's localStorage.
 
 Error contract:
 
@@ -97,8 +99,9 @@ Streaming endpoints send errors that occur after headers as an SSE event `{ "typ
 
 - SDK: `@google/genai` (`GoogleGenAI`, `ai.models.generateContent` / `generateContentStream`, `ai.files`, `ai.chats`, `ai.live`). The legacy `@google/generative-ai` package is not used.
 - Single server-only client (`lib/ai/client.ts`).
-- Model allowlist (`lib/ai/models.ts`) driven by env: `GEMINI_DEFAULT_MODEL` (default `gemini-3.8-flash`) and `GEMINI_FAST_MODEL` (default `gemini-3.5-flash-lite`), the two models Google's docs currently recommend for new projects. Clients can only choose IDs on this list. `npm run check:gemini` lists what the key can access. Gemini 4 models (e.g. Hydrogen) can be added to the allowlist once their pricing and limits fit.
-- Stateless calls: the server sends conversation history from the database on each turn, keeping history portable and auditable.
+- Model allowlist (`lib/ai/models.ts`) driven by env: `GEMINI_DEFAULT_MODEL` (default `gemini-3.5-flash`) and `GEMINI_FAST_MODEL` (default `gemini-3.5-flash-lite`). `npm run check:gemini` checks the configured key against Google's model list and makes a small real request with the default model. Clients can only choose IDs on the configured list.
+- Stateless calls: the server receives a validated, recent conversation window from the localStorage client store on each turn. Older turns are trimmed from the request at a 96,000-character budget; the saved conversation itself stays intact.
+- System instructions are composed on the server from Orrery defaults, workspace/project/custom context, and a final server safety boundary. Client context is encoded as data and cannot configure tools or provider credentials.
 - Capabilities by phase: streaming chat, system instructions, structured output (JSON schema from Zod), function calling, Google Search grounding, file understanding via the Files API, image generation, Live API for voice. Each capability is a flag in the model registry.
 - Model lifecycle: Google deprecates and reroutes model IDs on short notice (2.0, 3 Pro Preview and early 3.x IDs are shut down or rerouted; 2.5 Flash/Pro reroute from 1 Dec 2026). IDs therefore live in env, never in code paths.
 
@@ -136,7 +139,7 @@ User isolation: RLS on every table, policies on `(select auth.uid()) = user_id`;
 | --- | --- |
 | API key leakage | Keys only in `server-only` modules; no `NEXT_PUBLIC_` prefix; `.env*` ignored |
 | Cross-user data access | RLS on all tables and storage; server uses the user-scoped client, not the secret key |
-| Abuse / cost | Per-user rate limit, body size caps, Zod length limits, model allowlist |
+| Abuse / cost | Per-user limit when authenticated; development guest requests are limited by client address; body size caps, Zod length limits, model allowlist |
 | Prompt injection via files/tools | Tool allowlists; tool results treated as data (Part 4) |
 | Open redirects | `safeRedirectPath` on auth callbacks |
 | Clickjacking / sniffing | Security headers in `next.config.ts`; strict CSP in Part 9 |

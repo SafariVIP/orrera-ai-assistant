@@ -27,7 +27,14 @@ function toShellUser(user: AuthUser): ShellUser {
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const preview = isUiPreview();
-  const status: ServiceStatus = { preview, supabase: tryPublicEnv() !== null, gemini: isGeminiConfigured() };
+  const supabase = tryPublicEnv() !== null;
+  const gemini = isGeminiConfigured();
+  const status: ServiceStatus = {
+    preview,
+    supabase,
+    gemini,
+    localChat: process.env.NODE_ENV !== "production" && preview && !supabase && gemini,
+  };
 
   let user = PREVIEW_USER;
   if (!preview) {

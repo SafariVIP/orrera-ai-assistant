@@ -25,6 +25,13 @@ export function describeChatError(code: string, serverMessage?: string): ChatErr
         canRetry: true,
         needsSignIn: false,
       };
+    case "UNSUPPORTED_MODEL":
+      return {
+        title: "That model isn't available",
+        body: "Choose one of the models listed in the composer, then try again.",
+        canRetry: false,
+        needsSignIn: false,
+      };
     case "UNAUTHORIZED":
       return {
         title: "You're signed out",
@@ -44,6 +51,15 @@ export function describeChatError(code: string, serverMessage?: string): ChatErr
       return {
         title: "The AI service is busy",
         body: serverMessage || "Please try again shortly.",
+        canRetry: true,
+        needsSignIn: false,
+      };
+    case "AI_TIMEOUT":
+    case "STREAM_INTERRUPTED":
+    case "STREAM_MALFORMED":
+      return {
+        title: "The response was interrupted",
+        body: serverMessage || "The AI service took too long to respond. Please retry.",
         canRetry: true,
         needsSignIn: false,
       };

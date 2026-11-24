@@ -7,6 +7,7 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>): AsyncGen
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let streamEnded = false;
 
   const parseBlock = (block: string): unknown => {
     const data: string[] = [];
@@ -25,7 +26,10 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>): AsyncGen
   try {
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        streamEnded = true;
+        break;
+      }
       buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       for (;;) {
         const boundary = buffer.indexOf("\n\n");
@@ -35,6 +39,7 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>): AsyncGen
         const parsed = parseBlock(block);
         if (parsed !== undefined) yield parsed;
       }
+      if (buffer.length > 1_000_000) throw new Error("SSE event exceeded the maximum size.");
     }
     buffer = (buffer + decoder.decode()).replace(/\r\n/g, "\n");
     if (buffer.trim()) {
@@ -42,6 +47,7 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>): AsyncGen
       if (parsed !== undefined) yield parsed;
     }
   } finally {
+    if (!streamEnded) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }

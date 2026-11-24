@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MAX_CHAT_HISTORY_CHARS } from "@/lib/validation/chat";
 import { buildHistory, MAX_HISTORY_MESSAGES } from "./history";
 import type { Message } from "./types";
 
@@ -48,4 +49,18 @@ test("caps length and entry size", () => {
 
   const big = buildHistory([m("user", "x".repeat(40_000))]);
   assert.equal(big[0]?.content.length, 32_000);
+});
+
+test("keeps recent turns within the aggregate context budget", () => {
+  const long = "x".repeat(32_000);
+  const history = buildHistory([
+    m("user", long),
+    m("assistant", long),
+    m("user", long),
+    m("assistant", long),
+    m("user", "latest question"),
+  ]);
+  assert.ok(history.reduce((total, message) => total + message.content.length, 0) <= MAX_CHAT_HISTORY_CHARS);
+  assert.equal(history[0]?.role, "user");
+  assert.equal(history.at(-1)?.content, "latest question");
 });

@@ -24,10 +24,24 @@ export type StreamChatParams = {
   endpoint?: string;
 };
 
-function isStreamEvent(value: unknown): value is ChatStreamEvent {
-  if (typeof value !== "object" || value === null) return false;
-  const type = (value as { type?: unknown }).type;
-  return type === "start" || type === "text" || type === "done" || type === "error";
+function parseStreamEvent(value: unknown): ChatStreamEvent | null {
+  if (typeof value !== "object" || value === null) return null;
+  const event = value as Record<string, unknown>;
+  if (event.type === "start" && typeof event.model === "string" && typeof event.requestId === "string") {
+    return { type: "start", model: event.model, requestId: event.requestId };
+  }
+  if (event.type === "text" && typeof event.text === "string") return { type: "text", text: event.text };
+  if (event.type === "error" && typeof event.code === "string" && typeof event.message === "string") {
+    return { type: "error", code: event.code, message: event.message };
+  }
+  if (event.type === "done") {
+    return {
+      type: "done",
+      ...(typeof event.finishReason === "string" ? { finishReason: event.finishReason } : {}),
+      ...(typeof event.usage === "object" && event.usage !== null ? { usage: event.usage as { inputTokens?: number; outputTokens?: number } } : {}),
+    };
+  }
+  return null;
 }
 
 async function readError(res: Response): Promise<ChatClientError> {
@@ -74,7 +88,34 @@ export async function* streamChat(params: StreamChatParams): AsyncGenerator<Chat
   if (!res.ok) throw await readError(res);
   if (!res.body) throw new ChatClientError("INTERNAL", "The server returned an empty response.");
 
-  for await (const event of readSseEvents(res.body)) {
-    if (isStreamEvent(event)) yield event;
+  let started = false;
+  let completed = false;
+  try {
+    for await (const raw of readSseEvents(res.body)) {
+      const event = parseStreamEvent(raw);
+      if (!event) {
+        const type = typeof raw === "object" && raw !== null ? (raw as { type?: unknown }).type : undefined;
+        if (type === "start" || type === "text" || type === "done" || type === "error") {
+          throw new ChatClientError("STREAM_MALFORMED", "The server returned a malformed response. Please retry.");
+        }
+        continue;
+      }
+      if (event.type === "start") {
+        if (started || completed) throw new ChatClientError("STREAM_MALFORMED", "The server returned a malformed response. Please retry.");
+        started = true;
+      } else if (!started || completed) {
+        throw new ChatClientError("STREAM_MALFORMED", "The server returned a malformed response. Please retry.");
+      }
+
+      if (event.type === "done" || event.type === "error") completed = true;
+      yield event;
+      if (completed) break;
+    }
+  } catch (error) {
+    if (error instanceof ChatClientError) throw error;
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    throw new ChatClientError("NETWORK", "The connection was interrupted. Check your connection and try again.");
   }
+
+  if (!completed) throw new ChatClientError("STREAM_INTERRUPTED", "The AI response ended unexpectedly. Please retry.");
 }
