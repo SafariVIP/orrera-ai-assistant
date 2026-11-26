@@ -1,9 +1,7 @@
 import type { NextRequest } from "next/server";
-import { AppError, errorResponse } from "@/lib/api/errors";
-import { authedRoute } from "@/lib/api/route";
+import { authedRoute, hasAuthenticatedUser } from "@/lib/api/route";
 import { publicRoute } from "@/lib/api/public-route";
 import { resolveModel } from "@/lib/ai/models";
-import { tryPublicEnv } from "@/lib/env/public";
 import { streamResearch } from "@/lib/web/research";
 import { z } from "zod";
 
@@ -37,7 +35,6 @@ const authenticatedPost = authedRoute(options, handleResearch);
 const localGuestPost = publicRoute(options, handleResearch);
 
 export async function POST(request: NextRequest): Promise<Response> {
-  if (tryPublicEnv()) return authenticatedPost(request);
-  if (process.env.NODE_ENV !== "production") return localGuestPost(request);
-  return errorResponse(new AppError("CONFIGURATION", "Sign-in must be configured before Deep Research is available."), crypto.randomUUID());
+  if (await hasAuthenticatedUser(request)) return authenticatedPost(request);
+  return localGuestPost(request);
 }

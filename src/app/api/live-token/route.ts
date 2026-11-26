@@ -1,10 +1,9 @@
 import type { NextRequest } from "next/server";
 import type { CreateAuthTokenConfig } from "@google/genai";
 import { getLiveGenAI } from "@/lib/ai/client";
-import { AppError, errorResponse } from "@/lib/api/errors";
-import { authedRoute } from "@/lib/api/route";
+import { AppError } from "@/lib/api/errors";
+import { authedRoute, hasAuthenticatedUser } from "@/lib/api/route";
 import { publicRoute } from "@/lib/api/public-route";
-import { tryPublicEnv } from "@/lib/env/public";
 import { LIVE_MODEL, LIVE_VOICES, createLiveConfig } from "@/lib/voice/live-config";
 import { z } from "zod";
 
@@ -49,8 +48,6 @@ const authenticatedPost = authedRoute(options, async ({ body }) => createToken(b
 const localGuestPost = publicRoute(options, async ({ body }) => createToken(body.voiceName, body.sessionHandle));
 
 export async function POST(request: NextRequest): Promise<Response> {
-  if (tryPublicEnv()) return authenticatedPost(request);
-  if (process.env.NODE_ENV !== "production") return localGuestPost(request);
-  const requestId = crypto.randomUUID();
-  return errorResponse(new AppError("CONFIGURATION", "Sign-in must be configured before Live voice is available."), requestId);
+  if (await hasAuthenticatedUser(request)) return authenticatedPost(request);
+  return localGuestPost(request);
 }

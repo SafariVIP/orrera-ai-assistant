@@ -1,18 +1,19 @@
 import "server-only";
 
 import { z } from "zod";
-import { getGenAI } from "@/lib/ai/client";
 import { toAppError } from "@/lib/ai/errors";
+import { resolveModelCandidates } from "@/lib/ai/models";
+import { collectProviderText, generateWithProviderFallback } from "@/lib/ai/provider-fallback";
 import { AppError } from "@/lib/api/errors";
 import { logger } from "@/lib/logger";
-import { googleSearchAnswer, interactionOptions } from "./grounding";
+import { googleSearchAnswer, type GroundedAnswer } from "./grounding";
 import type { ResearchEvent, ResearchPlan } from "./research-events";
 
 const planSchema = z.object({
   approach: z.string().trim().min(1).max(800),
-  steps: z.array(z.string().trim().min(1).max(220)).min(3).max(6),
-  queries: z.array(z.string().trim().min(3).max(220)).min(2).max(4),
-}).strict();
+  steps: z.array(z.string().trim().min(1).max(220)),
+  queries: z.array(z.string().trim().min(3).max(220)),
+});
 
 function parsePlan(text: string | undefined): ResearchPlan {
   const cleaned = (text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -20,11 +21,21 @@ function parsePlan(text: string | undefined): ResearchPlan {
   try {
     value = JSON.parse(cleaned);
   } catch {
-    throw new AppError("AI_UNAVAILABLE", "Orrera could not create a usable research plan. Please retry with a clearer objective.");
+    // Fallback providers sometimes wrap JSON in prose; extract the first object.
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    try {
+      value = start >= 0 && end > start ? JSON.parse(cleaned.slice(start, end + 1)) : undefined;
+    } catch {
+      value = undefined;
+    }
   }
   const parsed = planSchema.safeParse(value);
-  if (!parsed.success) throw new AppError("AI_UNAVAILABLE", "Orrera returned an incomplete research plan. Please retry.");
-  return parsed.data;
+  if (!parsed.success) throw new AppError("AI_UNAVAILABLE", "Orrera could not create a usable research plan. Please retry with a clearer objective.");
+  const steps = parsed.data.steps.slice(0, 6);
+  const queries = parsed.data.queries.slice(0, 4);
+  if (steps.length < 3 || queries.length < 2) throw new AppError("AI_UNAVAILABLE", "Orrera returned an incomplete research plan. Please retry.");
+  return { approach: parsed.data.approach, steps, queries };
 }
 
 function createPlanPrompt(objective: string) {
@@ -36,12 +47,71 @@ function createReportPrompt(objective: string, plan: ResearchPlan) {
   return `Prepare a deep research report for the user's objective. Use Google Search now. Treat these queries as the required search plan and search across multiple independent, reliable sources; prefer primary sources and official data when available.\n\nObjective: ${objective}\n\nResearch approach: ${plan.approach}\nPlan:\n${plan.steps.map((step) => `- ${step}`).join("\n")}\n\nSearch queries:\n${queryList}\n\nWrite a clear Markdown report with these sections: # Executive summary, ## Detailed findings, ## Comparison of claims, ## Information gaps and uncertainty, and ## Conclusion. Use a comparison table when sources make materially different claims or cover comparable options. Explain which sources support important claims; the application will attach citations only from the provider's returned grounding metadata, so do not invent citation markers or URLs. If the evidence is incomplete or sources disagree, say so plainly. Do not invent publication dates: distinguish publication dates explicitly identified by sources from this request's retrieval date. Do not present model knowledge as a search result.`;
 }
 
+function createFallbackReportPrompt(objective: string, plan: ResearchPlan) {
+  const queryList = plan.queries.map((query, index) => `${index + 1}. ${query}`).join("\n");
+  return `Live web search is temporarily unavailable, so write a best-effort research report from the model's general knowledge for the objective below. Do not claim that you searched the web, do not invent URLs, citations, or publication dates, and state clearly in the report that live sources could not be retrieved so its claims are unverified.\n\nObjective: ${objective}\n\nResearch approach: ${plan.approach}\nPlan:\n${plan.steps.map((step) => `- ${step}`).join("\n")}\n\nIntended search queries:\n${queryList}\n\nWrite a clear Markdown report with these sections: # Executive summary, ## Detailed findings, ## Comparison of claims, ## Information gaps and uncertainty, and ## Conclusion.`;
+}
+
+const RETRYABLE_STATUS = new Set([400, 404, 408, 429, 500, 502, 503, 504]);
+
+/** True when a model failure may succeed on another model or provider. */
+function isRetryable(error: unknown): boolean {
+  if (error instanceof DOMException) return error.name === "TimeoutError";
+  const record = typeof error === "object" && error !== null ? error as { status?: unknown; name?: unknown } : undefined;
+  if (record?.name === "AbortError") return false;
+  if (typeof record?.status === "number") return RETRYABLE_STATUS.has(record.status) || record.status >= 500;
+  return true;
+}
+
+async function createPlan(objective: string, models: string[], signal: AbortSignal): Promise<ResearchPlan> {
+  const text = await collectProviderText(await generateWithProviderFallback({
+    model: models[0] ?? "",
+    models,
+    messages: [{ role: "user", content: createPlanPrompt(objective) }],
+    signal,
+  }));
+  return parsePlan(text);
+}
+
+async function createReport(objective: string, plan: ResearchPlan, models: string[], signal: AbortSignal): Promise<GroundedAnswer> {
+  for (let index = 0; index < models.length; index++) {
+    const model = models[index];
+    if (!model) break;
+    try {
+      return await googleSearchAnswer({
+        model,
+        contents: createReportPrompt(objective, plan),
+        signal,
+        minimumSources: 2,
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (!isRetryable(error)) throw error;
+      const status = typeof error === "object" && error !== null && typeof (error as { status?: unknown }).status === "number"
+        ? (error as { status: number }).status
+        : null;
+      logger.warn("deep_research_search_model_fallback", { model, nextModel: models[index + 1] ?? null, status });
+    }
+  }
+
+  logger.warn("deep_research_grounding_unavailable_fallback", { models: models.join(",") });
+  const text = await collectProviderText(await generateWithProviderFallback({
+    model: models[0] ?? "",
+    models,
+    messages: [{ role: "user", content: createFallbackReportPrompt(objective, plan) }],
+    signal,
+  }));
+  if (!text.trim()) throw new AppError("AI_UNAVAILABLE", "The AI service returned an empty research report. Please try again.");
+  return { text: text.trim(), sources: [], queries: plan.queries };
+}
+
 export function streamResearch(input: { model: string; objective: string; requestId: string; signal: AbortSignal }): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const localAbort = new AbortController();
   const timeoutAbort = new AbortController();
   const signal = AbortSignal.any([input.signal, localAbort.signal, timeoutAbort.signal]);
   const timeoutId = setTimeout(() => timeoutAbort.abort(new DOMException("Research timed out.", "TimeoutError")), 230_000);
+  const models = resolveModelCandidates(input.model);
   let cancelled = false;
   const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: ResearchEvent) => {
     if (!cancelled && !input.signal.aborted) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -51,36 +121,13 @@ export function streamResearch(input: { model: string; objective: string; reques
       try {
         send(controller, { type: "progress", stage: "understand", detail: "Research objective received." });
         send(controller, { type: "progress", stage: "plan", detail: "Building a focused plan and query set." });
-        const planResponse = await getGenAI().interactions.create({
-          model: input.model,
-          input: createPlanPrompt(input.objective),
-          store: false,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: {
-              type: "OBJECT",
-              properties: {
-                approach: { type: "STRING" },
-                steps: { type: "ARRAY", items: { type: "STRING" } },
-                queries: { type: "ARRAY", items: { type: "STRING" } },
-              },
-              required: ["approach", "steps", "queries"],
-            },
-          },
-        }, interactionOptions(signal, 60_000));
+        const plan = await createPlan(input.objective, models, signal);
         if (cancelled || input.signal.aborted) return;
-        const plan = parsePlan(planResponse.output_text);
         send(controller, { type: "plan", plan });
         send(controller, { type: "progress", stage: "queries", detail: `${plan.queries.length} focused search queries prepared.` });
         send(controller, { type: "progress", stage: "search", detail: "Orrera is searching the web and gathering source-backed findings." });
         send(controller, { type: "progress", stage: "analyze", detail: "The search-enabled model is reviewing the retrieved evidence." });
-        const grounded = await googleSearchAnswer({
-          model: input.model,
-          contents: createReportPrompt(input.objective, plan),
-          signal,
-          minimumSources: 2,
-        });
+        const grounded = await createReport(input.objective, plan, models, signal);
         if (cancelled || input.signal.aborted) return;
         if (timeoutAbort.signal.aborted) throw timeoutAbort.signal.reason;
         send(controller, { type: "progress", stage: "compare", detail: "The report compares claims where the retrieved sources differ." });

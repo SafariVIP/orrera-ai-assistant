@@ -6,7 +6,7 @@ import { buildProviderSystemInstruction } from "@/lib/ai/instructions";
 import { serverEnv } from "@/lib/env/server";
 
 export type ProviderMessage = { role: "user" | "model"; content: string; fileParts?: Part[] };
-type ProviderChunk = { text?: string; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } };
+export type ProviderChunk = { text?: string; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } };
 type OpenAIMessage = { role: "system" | "user" | "assistant"; content: string };
 type FallbackName = "Groq" | "OpenRouter" | "OpenCode";
 
@@ -108,9 +108,23 @@ async function preflightStream(stream: AsyncIterable<ProviderChunk>): Promise<As
   };
 }
 
-/** Starts with the selected primary model, then tries configured text providers in order. */
+/** Collects a provider stream into plain text for non-streaming callers such as Deep Research. */
+export async function collectProviderText(stream: AsyncIterable<ProviderChunk>): Promise<string> {
+  let text = "";
+  for await (const chunk of stream) {
+    if (typeof chunk.text === "string") text += chunk.text;
+  }
+  return text;
+}
+
+/**
+ * Starts with the selected primary model (and any additional Gemini models in
+ * order), then tries configured text providers. This lets callers survive a
+ * single model or provider being busy or over quota.
+ */
 export async function generateWithProviderFallback(input: {
   model: string;
+  models?: readonly string[];
   messages: ProviderMessage[];
   systemInstruction?: string;
   signal: AbortSignal;
@@ -118,16 +132,22 @@ export async function generateWithProviderFallback(input: {
   const env = serverEnv();
   const failures: Array<{ provider: string; error: unknown }> = [];
   const supportsTextFallback = input.messages.every((message) => !message.fileParts?.length);
+  const geminiModels = [...new Set(input.models?.length ? input.models : [input.model])];
 
   if (env.GEMINI_API_KEY) {
-    try {
-      const stream = await getGenAI().models.generateContentStream({
-        model: input.model,
-        contents: toGeminiContents(input.messages),
-        config: { systemInstruction: buildProviderSystemInstruction(input.systemInstruction), abortSignal: input.signal },
-      });
-      return await preflightStream(stream);
-    } catch (error) { failures.push({ provider: "Gemini", error }); }
+    for (const model of geminiModels) {
+      try {
+        const stream = await getGenAI().models.generateContentStream({
+          model,
+          contents: toGeminiContents(input.messages),
+          config: { systemInstruction: buildProviderSystemInstruction(input.systemInstruction), abortSignal: input.signal },
+        });
+        return await preflightStream(stream);
+      } catch (error) {
+        if (input.signal.aborted) throw error;
+        failures.push({ provider: `Gemini (${model})`, error });
+      }
+    }
   }
 
   if (supportsTextFallback) {

@@ -25,6 +25,13 @@ export function resolveModel(requested?: string | null): string {
   }
 }
 
+/** Ordered Gemini model IDs to try: the selected model first, then the other configured models. */
+export function resolveModelCandidates(requested?: string | null): string[] {
+  const primary = resolveModel(requested);
+  const others = getModelOptions().map((option) => option.id).filter((id) => id !== primary);
+  return [primary, ...others];
+}
+
 export type RemoteModel = {
   name: string;
   displayName?: string;

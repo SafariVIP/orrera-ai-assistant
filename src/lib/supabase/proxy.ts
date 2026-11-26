@@ -4,18 +4,10 @@ import { tryPublicEnv } from "@/lib/env/public";
 import { isUiPreview } from "@/lib/preview";
 import { createContentSecurityPolicy } from "@/lib/security/csp";
 
-/** Pages that require a signed-in user. API routes enforce auth themselves. */
-const PROTECTED_PREFIXES = ["/chat", "/projects", "/library", "/explore", "/settings", "/files"];
-
-function isProtected(pathname: string) {
-  // "/" is the workspace home and is protected too.
-  return pathname === "/" || PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
-
 /**
- * Refreshes the Supabase session cookie on every request and redirects
- * signed-out users away from protected pages (and signed-in users away from the
- * login page). If Supabase is not configured yet, requests pass through so the
+ * Refreshes the Supabase session cookie on every request when Supabase is
+ * configured. Authentication is never required: requests pass through whether
+ * or not there is a signed-in user, and if Supabase is not configured yet the
  * dev server still runs.
  */
 export async function updateSession(request: NextRequest) {
@@ -35,7 +27,7 @@ export async function updateSession(request: NextRequest) {
     return result;
   };
   let response = next();
-  // UI preview (development only, see src/lib/preview.ts) skips the auth redirect so the interface can be reviewed.
+  // UI preview (development only, see src/lib/preview.ts) skips the session refresh.
   if (isUiPreview()) return response;
   if (!env) return response;
 
@@ -61,26 +53,7 @@ export async function updateSession(request: NextRequest) {
   );
 
   // Do not run code between client creation and getClaims(): it refreshes the session.
-  const { data } = await supabase.auth.getClaims();
-  const signedIn = Boolean(data?.claims?.sub);
-
-  if (!signedIn && isProtected(request.nextUrl.pathname)) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("next", request.nextUrl.pathname);
-    const redirect = NextResponse.redirect(url);
-    redirect.headers.set("Content-Security-Policy", policy);
-    return redirect;
-  }
-
-  if (signedIn && request.nextUrl.pathname === "/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
-    url.search = "";
-    const redirect = NextResponse.redirect(url);
-    redirect.headers.set("Content-Security-Policy", policy);
-    return redirect;
-  }
+  await supabase.auth.getClaims();
 
   return response;
 }

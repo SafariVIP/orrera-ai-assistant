@@ -1,10 +1,8 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { AppError, errorResponse } from "@/lib/api/errors";
-import { authedRoute } from "@/lib/api/route";
+import { authedRoute, hasAuthenticatedUser } from "@/lib/api/route";
 import { publicRoute } from "@/lib/api/public-route";
 import { resolveModel } from "@/lib/ai/models";
-import { tryPublicEnv } from "@/lib/env/public";
 import { WORKSPACE_IDS, generateWorkspaceResponse } from "@/lib/workspaces/gemini";
 
 export const runtime = "nodejs";
@@ -35,7 +33,6 @@ const authenticatedPost = authedRoute(options, handle);
 const localGuestPost = publicRoute(options, handle);
 
 export async function POST(request: NextRequest): Promise<Response> {
-  if (tryPublicEnv()) return authenticatedPost(request);
-  if (process.env.NODE_ENV !== "production") return localGuestPost(request);
-  return errorResponse(new AppError("CONFIGURATION", "Sign-in must be configured before AI workspaces are available."), crypto.randomUUID());
+  if (await hasAuthenticatedUser(request)) return authenticatedPost(request);
+  return localGuestPost(request);
 }

@@ -1,7 +1,5 @@
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
-import { SetupRequired } from "@/components/shell/setup-required";
 import { getModelChoices } from "@/lib/ai/model-choices";
 import type { ServiceStatus, ShellUser } from "@/lib/chat/types";
 import { isAIConfigured, isGeminiConfigured } from "@/lib/env/server";
@@ -22,9 +20,9 @@ function toShellUser(user: AuthUser, profile?: { display_name: string | null; av
 }
 
 /**
- * Authenticated area. The proxy already redirects signed-out users; this
- * server-side check is defense in depth. UI preview mode (development only)
- * renders the shell with a stand-in profile so the interface can be reviewed.
+ * Application area. Signing in is optional: when Supabase is configured and a
+ * session exists the real profile is shown, otherwise the shell renders with a
+ * guest profile and stores work in this browser.
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const preview = isUiPreview();
@@ -41,18 +39,18 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   };
 
   let user = PREVIEW_USER;
-  if (!preview) {
-    if (!status.supabase) return <SetupRequired />;
-    const supabase = await createClient();
-    const authUser = await getAuthUser(supabase);
-    if (!authUser) redirect("/login");
-    const { data: profile } = await supabase.from("profiles").select("display_name,avatar_path").eq("id", authUser.id).maybeSingle();
-    let signedAvatar: string | null = null;
-    if (profile?.avatar_path) {
-      const { data } = await supabase.storage.from("avatars").createSignedUrl(profile.avatar_path, 3600);
-      signedAvatar = data?.signedUrl ?? null;
+  if (status.supabase) {
+    const client = await createClient();
+    const authUser = await getAuthUser(client);
+    if (authUser) {
+      const { data: profile } = await client.from("profiles").select("display_name,avatar_path").eq("id", authUser.id).maybeSingle();
+      let signedAvatar: string | null = null;
+      if (profile?.avatar_path) {
+        const { data } = await client.storage.from("avatars").createSignedUrl(profile.avatar_path, 3600);
+        signedAvatar = data?.signedUrl ?? null;
+      }
+      user = toShellUser(authUser, profile ?? undefined, signedAvatar);
     }
-    user = toShellUser(authUser, profile ?? undefined, signedAvatar);
   }
 
   return (

@@ -1,10 +1,9 @@
 import type { NextRequest } from "next/server";
 import { streamChat } from "@/lib/ai/chat-stream";
 import { resolveModel } from "@/lib/ai/models";
-import { authedRoute } from "@/lib/api/route";
-import { AppError, errorResponse } from "@/lib/api/errors";
+import { authedRoute, hasAuthenticatedUser } from "@/lib/api/route";
+import { AppError } from "@/lib/api/errors";
 import { publicRoute } from "@/lib/api/public-route";
-import { tryPublicEnv } from "@/lib/env/public";
 import { chatRequestSchema, type ChatRequest } from "@/lib/validation/chat";
 import { resolveChatFiles } from "@/lib/files/gemini";
 import type { ServerSupabase } from "@/lib/supabase/server";
@@ -53,9 +52,6 @@ const authenticatedPost = authedRoute(options, handleChat);
 const localGuestPost = publicRoute(options, handleChat);
 
 export async function POST(request: NextRequest): Promise<Response> {
-  if (tryPublicEnv()) return authenticatedPost(request);
-  if (process.env.NODE_ENV !== "production") return localGuestPost(request);
-
-  const requestId = crypto.randomUUID();
-  return errorResponse(new AppError("CONFIGURATION", "Sign-in must be configured before chat is available."), requestId);
+  if (await hasAuthenticatedUser(request)) return authenticatedPost(request);
+  return localGuestPost(request);
 }

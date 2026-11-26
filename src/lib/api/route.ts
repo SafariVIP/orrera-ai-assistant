@@ -4,10 +4,26 @@ import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { AppError, errorResponse } from "@/lib/api/errors";
 import { limitAuthenticatedUser, type RateLimitScope } from "@/lib/api/rate-limit";
+import { tryPublicEnv } from "@/lib/env/public";
 import { logger } from "@/lib/logger";
 import { createClient, getAuthUser, type AuthUser, type ServerSupabase } from "@/lib/supabase/server";
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
+
+/**
+ * True when the request carries a verified signed-in user. Authentication is
+ * optional, so callers use this to prefer per-account handling and otherwise
+ * fall back to the guest path.
+ */
+export async function hasAuthenticatedUser(request: NextRequest): Promise<boolean> {
+  if (!tryPublicEnv()) return false;
+  try {
+    const supabase = await createClient(request.signal);
+    return (await getAuthUser(supabase)) !== null;
+  } catch {
+    return false;
+  }
+}
 
 export type RouteContext<TBody> = {
   request: NextRequest;
