@@ -7,7 +7,7 @@ export function SetupRequired() {
   const steps = [
     ["Copy the template", "cp .env.example .env.local"],
     ["Add your Supabase URL and publishable key", "NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"],
-    ["Add your Gemini key", "GEMINI_API_KEY"],
+    ["Add an AI provider key", "GROQ_API_KEY, OPENROUTER_API_KEY, or OPENCODE_API_KEY"],
   ] as const;
   return (
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-6 py-16">
@@ -16,7 +16,7 @@ export function SetupRequired() {
         <BrandMark size={44} state="static" />
         <h1 className="mt-6 text-balance font-display text-4xl tracking-tight">Finish setting up {BRAND.name}</h1>
         <p className="mt-3 text-pretty text-muted-foreground">
-          The interface needs Supabase for sign-in and Gemini for replies. Add the values below, then restart the server.
+          The interface needs Supabase for sign-in and at least one AI provider key for replies. Add the values below, then restart the server.
         </p>
         <ol className="mt-6 space-y-3">
           {steps.map(([title, code], i) => (

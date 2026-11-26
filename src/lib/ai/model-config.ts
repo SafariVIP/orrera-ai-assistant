@@ -1,3 +1,5 @@
+import { BRAND } from "@/config/brand";
+
 export const GEMINI_MODEL_ID_PATTERN = /^[a-z][a-z0-9.-]{0,99}$/;
 
 export type ModelTier = "default" | "fast";
@@ -12,8 +14,8 @@ export class UnsupportedGeminiModelError extends Error {
 
 export function createModelOptions(defaultModel: string, fastModel: string): ModelOption[] {
   const options: ModelOption[] = [
-    { id: defaultModel, tier: "default", label: "Balanced" },
-    { id: fastModel, tier: "fast", label: "Fast" },
+    { id: defaultModel, tier: "default", label: BRAND.modelName },
+    { id: fastModel, tier: "fast", label: `${BRAND.modelName} · Fast` },
   ];
   return options.filter((option, index) => options.findIndex((item) => item.id === option.id) === index);
 }

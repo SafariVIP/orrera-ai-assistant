@@ -19,14 +19,16 @@ export function resolveChatContext(input: {
   draft: Pick<Draft, "projectId" | "workspaceId">;
   projects: readonly Pick<Project, "id" | "instructions">[];
   customInstructions: string;
+  language?: string;
 }): ResolvedContext {
   const source = input.conversation ?? input.draft;
   const workspace = getWorkspace(source.workspaceId);
   const project = source.projectId ? input.projects.find((p) => p.id === source.projectId) : undefined;
+  const language = ({ en: "English", ur: "Urdu", ar: "Arabic", es: "Spanish", fr: "French", de: "German" } as Record<string, string>)[input.language ?? "en"] ?? "English";
   const systemInstruction = buildSystemInstruction({
     workspace: workspace?.instruction,
     project: project?.instructions,
-    custom: input.customInstructions,
+    custom: [input.customInstructions, language !== "English" ? `Respond in ${language} unless the user requests a different language.` : ""].filter(Boolean).join("\n\n"),
   });
   return {
     ...(project ? { projectId: project.id } : {}),

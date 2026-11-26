@@ -1,99 +1,135 @@
-# Gemini Assistant
+# Orrery Gemini Assistant
 
-A full-featured AI assistant platform powered by Google Gemini, built on Next.js (App Router), Supabase and the Google Gen AI SDK.
+A Next.js application for Gemini chat, private document analysis, grounded web research, six AI workspaces, and voice interaction. Authentication, persistence, uploads, and rate limits use Supabase.
 
-> **Status:** Part 3 — server-side Gemini chat and streaming. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for verification and known limitations.
+> **Release status:** implementation and local automated QA are complete. This repository is not declared production-ready: live Google Search citations, full browser/device testing, account-isolation checks, the new Supabase rate-limit migration, and deployment smoke tests are release gates. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Stack
+## Capabilities
 
-| Concern | Choice |
-| --- | --- |
-| Framework | Next.js 16 (App Router, `proxy.ts`), React 19, TypeScript (strict) |
-| Styling / UI | Tailwind CSS v4, Radix UI primitives, shadcn-style components (`src/components/ui`), Lucide icons, Motion (`motion/react`, formerly Framer Motion) |
-| Chat rendering | `react-markdown` + `remark-gfm` (no raw HTML), `highlight.js` core with a small language set |
-| AI | `@google/genai` (Google Gen AI SDK), server-side only |
-| Data / Auth / Files | Supabase (Postgres + RLS, Auth via `@supabase/ssr`, Storage) |
-| Validation | Zod 4 |
-| Later phases | Monaco (`@monaco-editor/react`), Recharts 3 |
+- Gemini chat with SSE streaming, saved conversations, edit/regenerate, Projects, Library, and account settings.
+- Private PDF, Office, text, image, audio, video, code, and ZIP uploads with format/signature checks and Gemini content analysis.
+- Google Search grounding and Deep Research with provider-returned citations and source cards. Search availability depends on the Google project’s grounding access and quota.
+- Coding, Data Analysis, Writing, Learning, Mathematics, and Creative workspaces. Code preview runs in a sandboxed browser iframe; it is never executed on the app server.
+- Browser dictation, editable transcripts, response speech controls, and a separate Gemini Live bidirectional audio flow.
+- Supabase Auth, account-scoped persistence, private Storage, RLS, and atomic per-user rate limiting.
 
-## Getting started
+## Requirements
 
-Requirements: Node.js 20.9+ (22 recommended, see `.nvmrc`), npm, and optionally the Supabase CLI + Docker for a local database.
+- Node.js 20.9 or newer (Node 22 recommended), npm, and Git.
+- A Gemini API key for live AI features.
+- A Supabase project for authenticated production features, persistence, private uploads, and database-backed rate limits.
+- Supabase CLI and Docker only if you want to run Supabase locally.
 
-```bash
-npm install
-cp .env.example .env.local      # add GEMINI_API_KEY to this ignored local file
-npm run check:gemini            # verifies the key and the configured model IDs
-npm run dev                     # http://localhost:3000
+## Install and run
+
+```powershell
+npm ci
+Copy-Item .env.example .env.local
+# Fill the values described below.
+npm run dev
 ```
 
-`GEMINI_API_KEY` stays server-side. Do not rename it to a `NEXT_PUBLIC_*` variable or commit `.env.local`.
-
-### Verify the foundation
+On macOS/Linux, replace `Copy-Item` with `cp .env.example .env.local`.
 
 ```bash
-npm run check                    # typecheck + lint
-npm run build                    # production build (works without secrets)
-curl http://localhost:3000/api/health
-# {"status":"ok","checks":{"geminiConfigured":true,"supabaseConfigured":true},...}
+npm ci
+cp .env.example .env.local
+npm run dev
 ```
 
-The dev server runs even before Supabase or Gemini are configured: the health check reports what is missing. Supabase is not required for local Part 3 chat; configure `GEMINI_API_KEY` and conversations stay in this browser's localStorage.
+Open [http://localhost:3000](http://localhost:3000). Without Supabase, development starts in clearly labelled UI preview mode and stores work in this browser. Add `GEMINI_API_KEY` to get real local guest chat and workspace responses. Production never allows preview mode or unauthenticated guest chat.
 
-### Review the interface without any backend
-
-In development the interface runs without Supabase ("UI preview mode"). Start the dev server and open http://localhost:3000. It switches on automatically while Supabase is not configured and loads clearly labelled sample conversations. With `GEMINI_API_KEY`, local guest chat streams real replies and rate-limits requests by client address; without the key, replies stay off with an honest notice.
-
-- `UI_PREVIEW=1` in `.env.local` forces it on; `UI_PREVIEW=0` forces it off.
-- It can never be active in a production build, whatever the environment says (`src/lib/preview.ts`).
-- Guest chat is development-only. Production chat uses the existing signed-in route.
-- Sample data can be removed in Settings → Data.
-
-### Database
-
-Hosted project: create a project at supabase.com, then run `supabase link` and `supabase db push`, or paste `supabase/migrations/0001_foundation.sql` into the SQL editor.
-
-Local: `supabase init` (once), `supabase start`, `supabase db reset`, then `npm run db:types` to regenerate `src/types/database.ts`.
+`npm run check:gemini` checks the key, available models, and a real Gemini response. `npm run check:workspaces`, `npm run check:file-analysis`, and `npm run check:live-voice` also make real provider calls and may consume quota.
 
 ## Environment variables
 
-See [.env.example](.env.example). Rules:
+Copy [.env.example](.env.example) to the ignored `.env.local` file. Do not commit local environment files.
 
-- Only `NEXT_PUBLIC_*` values reach the browser. They must be safe to expose (Supabase URL and publishable key; access is enforced by RLS).
-- `GEMINI_API_KEY` and `SUPABASE_SECRET_KEY` are read only in modules marked `server-only`. Importing them from client code fails the build.
-- `.env*` files are git-ignored except `.env.example`.
+| Variable | Required for | Browser-visible? |
+| --- | --- | --- |
+| `NEXT_PUBLIC_APP_URL` | Auth callbacks and production URL | Yes; use the exact origin, without a path |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase Auth, database, and Storage | Yes |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser Supabase client; RLS still protects data | Yes |
+| `GEMINI_API_KEY` | Gemini chat, workspaces, files, grounded search, and Live voice | **No** |
+| `GEMINI_DEFAULT_MODEL` | Optional default model override | **No** |
+| `GEMINI_FAST_MODEL` | Optional fast model override | **No** |
+| `SUPABASE_SECRET_KEY` | Optional account deletion and server-side Storage cleanup | **No** |
+| `UI_PREVIEW` | Optional local UI review override (`1` or `0`) | **No; development only** |
 
-## Scripts
+Never prefix Gemini or Supabase secret keys with `NEXT_PUBLIC_`. Server-only modules validate and consume private keys. Follow Google's current [Gemini API key guidance](https://ai.google.dev/gemini-api/docs/api-key) when creating/restricting a key. Do not place a Supabase personal access token or database password in the app environment.
 
-| Script | Purpose |
-| --- | --- |
-| `dev` / `build` / `start` | Next.js |
-| `typecheck` / `lint` | Static checks |
-| `test` | Unit tests (`tsx --test`): conversation store, streaming, SSE parsing, search, grouping, attachments |
-| `check` | `typecheck` + `lint` + `test` |
-| `check:gemini` | Lists models available to your key and test-calls the default model |
-| `db:types` | Regenerates Supabase types from the local database |
+## Supabase setup
 
-## Product name and branding
+1. Create a Supabase project and copy its Project URL and publishable key to the environment.
+2. Enable email/password Auth. Set the Site URL and add `<APP_URL>/auth/callback` to the redirect URL allowlist. Configure email delivery/confirmation to match your sign-up policy.
+3. Apply **all migrations 0001–0004** in order. The final migration installs the atomic, shared request limiter. If it is temporarily missing, authenticated requests use a process-local per-user fallback so the app remains usable; apply 0004 promptly because serverless instances do not share that fallback state.
+4. Optionally set `SUPABASE_SECRET_KEY` for account deletion. Keep it server-only.
 
-The name **Orrery** is a placeholder. Change `BRAND.name` (and, if you like, `tagline`) in `src/config/brand.ts` and the wordmark, titles, composer placeholder, metadata and login screen follow. The brand mark (`src/components/brand/brand-mark.tsx`) does not depend on the name; the favicon is `src/app/icon.svg`. Local storage keys use `BRAND.storageNamespace`, so renaming does not reset anyone's saved data.
+For local Supabase use `supabase start` and `supabase db reset`. For hosted projects, use `npx supabase link --project-ref <project-ref>` and `npx supabase db push`, or follow the Dashboard SQL Editor fallback in [docs/DATABASE.md](docs/DATABASE.md). Do not register migration history until the corresponding SQL has actually succeeded.
 
-## Interface overview
+## Try the workspaces and voice
 
-| Area | Where |
-| --- | --- |
-| Design tokens (light "Paper", dark "Obsidian", jade + amber accents) | `src/app/globals.css` |
-| Primitives (button, modal, menu, tooltip, segmented, switch, toast, …) | `src/components/ui/` |
-| App shell (sidebar, drawer, top bar, command palette) | `src/components/shell/` |
-| Home, composer, messages, Markdown, code blocks | `src/components/chat/` |
-| Projects, Library, Explore, Settings, Login | `src/components/pages/`, `src/app/(app)/`, `src/app/(auth)/` |
-| Conversation store (localStorage today, Supabase later) | `src/lib/chat/store.ts` |
-| What the UI may promise today (files, web search, dictation) | `src/config/capabilities.ts` |
+- Visit `/workspaces` and try each workspace. Data Analysis accepts CSV and XLSX; analysis sent to Gemini contains bounded computed summaries and a small sample, not the entire file.
+- Visit `/research` for a multi-query research plan, progress, findings, citations, and a structured report. Saved reports appear in Library; print-to-PDF uses the browser print dialog.
+- Visit `/voice`. Dictation is browser speech recognition followed by the normal chat request. **Live Conversation** is a separate real Gemini Live API session with streamed audio and interruption support; it requires a secure browser context and microphone permission.
+- Visit `/settings` for account, appearance, privacy, and data controls.
 
-Keyboard: `⌘/Ctrl+K` search, `⌘/Ctrl+Shift+O` new chat, `⌘/Ctrl+B` sidebar, `?` shortcut list.
+Some browser APIs vary by browser and operating system. Microphone capture needs HTTPS or localhost. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for setup and troubleshooting.
+
+## Checks
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run check                 # typecheck + lint + unit tests
+npm run build
+npm audit
+```
+
+Provider-backed checks (require valid credentials and available quota):
+
+```bash
+npm run check:gemini
+npm run check:web-search
+npm run check:workspaces
+npm run check:file-validation
+npm run check:file-analysis
+npm run check:live-voice
+```
+
+`check:web-search` must return real provider citations before source-link verification can pass. The automated suite does not replace browser checks for responsive layouts, auth recovery/logout, two-user isolation, microphone permission, or playback. Current results and limitations are tracked in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Deploy to Vercel
+
+1. Import the repository into Vercel. The included [vercel.json](vercel.json) uses the Next.js framework and npm lockfile install/build commands.
+2. Add the production environment values in the table above to the appropriate Vercel environments. Use the same Supabase project only where intended; configure Auth redirect URLs for each preview/production origin.
+3. Apply Supabase migrations 0001–0004 and verify Auth, RLS, Storage, and the rate-limit RPC before routing user traffic.
+4. Configure Vercel’s supported 20 MiB function request-body option and 4 GB function memory if retaining the current 20 MiB file upload limit; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Without that platform option, Vercel’s lower request-body cap rejects large uploads.
+5. Run the production build and smoke checks, then test sign-in, chat, a small upload, Library, and account isolation with test accounts.
+
+Use [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) as the complete deployment and troubleshooting guide. A passing build alone is not a production-readiness sign-off.
+
+## Project layout
+
+```text
+src/app/                 Next.js pages, layouts, API routes, and auth callbacks
+src/components/          Chat, shell, workspaces, research, voice, and UI
+src/lib/ai/               Gemini SDK client and server-side AI operations
+src/lib/api/              Authenticated/public route wrappers, validation, and limits
+src/lib/files/            Upload validation, Storage and Gemini file handling
+src/lib/persistence/      Supabase codecs, schemas, and sync
+src/lib/security/         Content Security Policy generation
+src/lib/web/              Grounded Search and Deep Research services
+src/lib/workspaces/       Workspace prompts, data, and safe math helpers
+supabase/migrations/      Ordered schema, RLS, Storage, and rate-limit migrations
+docs/                     Architecture, database, and deployment documentation
+```
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture, security model, decisions
-- [docs/ROADMAP.md](docs/ROADMAP.md) — development phases
-- [PROJECT_STATUS.md](PROJECT_STATUS.md) — completed, remaining, known issues, decisions
+- [Deployment and troubleshooting](docs/DEPLOYMENT.md)
+- [Supabase schema, Auth, and RLS](docs/DATABASE.md)
+- [Architecture and security model](docs/ARCHITECTURE.md)
+- [Development roadmap](docs/ROADMAP.md)
+- [Implementation status and test record](PROJECT_STATUS.md)

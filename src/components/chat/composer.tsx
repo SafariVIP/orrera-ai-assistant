@@ -26,10 +26,12 @@ import { webSearchPref } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { FOCUS_COMPOSER_EVENT } from "@/lib/ui/focus";
 import { useDictation } from "@/lib/ui/use-dictation";
+import { deleteFile, uploadFile } from "@/lib/files/upload";
+import { libraryFileToAttachmentMeta } from "@/lib/files/library";
 import { cn } from "@/lib/utils";
 import { FileChip, ModelPicker, SearchToggle, SendButton, VoiceButton, type PendingFile } from "./composer-parts";
 
-export type ComposerSendPayload = { text: string; attachments: AttachmentMeta[] };
+export type ComposerSendPayload = { text: string; attachments: AttachmentMeta[]; webSearch: boolean };
 export type ComposerChip = { id: string; label: string; kind: "workspace" | "project"; onRemove: () => void };
 
 const MAX_HEIGHT = 224; // px, about eight lines
@@ -44,6 +46,7 @@ type Props = {
   models: ModelChoice[];
   selectedModel: string;
   onModelChange: (id: string) => void;
+  projectId?: string;
   chips?: ComposerChip[];
   footnote?: ReactNode;
 };
@@ -52,7 +55,7 @@ function hasFiles(event: DragEvent): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes("Files");
 }
 
-export function Composer({ variant, streaming, onSend, onStop, models, selectedModel, onModelChange, chips = [], footnote }: Props) {
+export function Composer({ variant, streaming, onSend, onStop, models, selectedModel, onModelChange, projectId, chips = [], footnote }: Props) {
   const draft = useSyncExternalStore(draftStore.subscribe, draftStore.get, () => EMPTY_DRAFT);
   const [text, setText] = useState(draft.text);
   const [appliedNonce, setAppliedNonce] = useState(draft.nonce);
@@ -68,8 +71,17 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
   const webSearch = usePref(webSearchPref);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const dictationStartTextRef = useRef("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<PendingFile[]>([]);
+  const uploadsRef = useRef(new Map<string, AbortController>());
+  const uploadQueueRef = useRef(Promise.resolve());
+  const aliveRef = useRef(true);
+  const setCurrentFiles = useCallback((update: (current: PendingFile[]) => PendingFile[]) => {
+    const next = update(filesRef.current);
+    filesRef.current = next;
+    setFiles(next);
+  }, []);
   useEffect(() => {
     filesRef.current = files;
   }, [files]);
@@ -79,6 +91,7 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
       if (!phrase) return;
       setText((current) => (current && !/\s$/.test(current) ? `${current} ${phrase}` : `${current}${phrase}`));
     }, []),
+    useCallback(() => { dictationStartTextRef.current = text; }, [text]),
   );
 
   // Auto-grow the textarea up to MAX_HEIGHT.
@@ -116,13 +129,53 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  // Revoke preview URLs when the composer goes away.
+  // Revoke local previews and stop network requests when the composer goes away.
   useEffect(
-    () => () => {
-      for (const f of filesRef.current) if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+    () => {
+      aliveRef.current = true;
+      const uploads = uploadsRef.current;
+      return () => {
+        aliveRef.current = false;
+        for (const controller of uploads.values()) controller.abort();
+        uploads.clear();
+        for (const f of filesRef.current) if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+      };
     },
     [],
   );
+
+  const startUpload = useCallback(async (item: PendingFile) => {
+    if (!aliveRef.current) return;
+    const controller = new AbortController();
+    uploadsRef.current.get(item.id)?.abort();
+    uploadsRef.current.set(item.id, controller);
+    setCurrentFiles((current) => current.map((file) => file.id === item.id
+      ? { ...file, state: "uploading", progress: 1, error: undefined }
+      : file));
+    try {
+      const result = await uploadFile(item.file, item.id, projectId, controller.signal, (progress) => {
+        setCurrentFiles((current) => current.map((file) => file.id === item.id ? { ...file, progress } : file));
+      });
+      if (controller.signal.aborted) return;
+      const stillSelected = filesRef.current.some((file) => file.id === item.id);
+      if (!stillSelected) {
+        if (!result.duplicate) void deleteFile(result.file.id).catch(() => undefined);
+        return;
+      }
+      setCurrentFiles((current) => current.map((file) => file.id === item.id
+        ? { ...file, state: "uploaded", progress: 100, attachment: result.file, duplicate: result.duplicate }
+        : file));
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const message = error instanceof Error ? error.message : "The file couldn't be stored. Please try again.";
+        setCurrentFiles((current) => current.map((file) => file.id === item.id
+          ? { ...file, state: "error", error: message }
+          : file));
+      }
+    } finally {
+      if (uploadsRef.current.get(item.id) === controller) uploadsRef.current.delete(item.id);
+    }
+  }, [projectId, setCurrentFiles]);
 
   const addFiles = useCallback((incoming: File[]) => {
     if (incoming.length === 0) return;
@@ -133,16 +186,45 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
       id: newId(),
       file,
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+      projectId,
+      state: "uploading",
+      progress: 1,
     }));
-    setFiles((current) => [...current, ...added]);
-  }, []);
+    setCurrentFiles((current) => [...current, ...added]);
+    uploadQueueRef.current = uploadQueueRef.current.then(async () => {
+      for (const item of added) {
+        if (!aliveRef.current) return;
+        if (!filesRef.current.some((file) => file.id === item.id)) continue;
+        await startUpload(item);
+      }
+    });
+  }, [projectId, setCurrentFiles, startUpload]);
 
   const removeFile = (id: string) => {
-    setFiles((current) => {
-      const target = current.find((f) => f.id === id);
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+    const target = filesRef.current.find((f) => f.id === id);
+    uploadsRef.current.get(id)?.abort();
+    uploadsRef.current.delete(id);
+    if (target?.state === "uploaded" && target.attachment && !target.duplicate) {
+      void deleteFile(target.attachment.id).catch((error: unknown) => {
+        setNotice(error instanceof Error ? `Removed from chat, but couldn't delete ${target.file.name} from Library: ${error.message}` : `Couldn't delete ${target.file.name} from Library.`);
+      });
+    } else if (target?.state === "uploading") {
+      // A request may have reached the server just before cancellation. A cleanup
+      // delete is safe because the ID is scoped to this signed-in user's account.
+      void deleteFile(id).catch(() => undefined);
+    }
+    setCurrentFiles((current) => {
+      const item = current.find((f) => f.id === id);
+      if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
       return current.filter((f) => f.id !== id);
     });
+  };
+
+  const retryFile = (id: string) => {
+    const item = filesRef.current.find((f) => f.id === id);
+    if (item) {
+      uploadQueueRef.current = uploadQueueRef.current.then(() => startUpload(item));
+    }
   };
 
   // Whole-window drop zone: dropping anywhere attaches files instead of navigating to them.
@@ -182,17 +264,17 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
 
   const overLimit = text.length > MAX_MESSAGE_CHARS;
   const hasContent = text.trim().length > 0 || files.length > 0;
-  const canSend = hasContent && !overLimit && !streaming;
+  const allFilesReady = files.every((file) => file.state === "uploaded" && file.attachment);
+  const canSend = hasContent && allFilesReady && !overLimit && !streaming && !dictation.listening;
 
   const submit = () => {
     if (!canSend) return;
-    const attachments: AttachmentMeta[] = files.map(({ id, file }) => ({
-      id,
-      name: file.name,
-      size: file.size,
-      type: file.type || "application/octet-stream",
-    }));
-    if (onSend({ text, attachments })) {
+    if (!allFilesReady) {
+      setNotice("Wait for each attachment to finish uploading before sending.");
+      return;
+    }
+    const attachments: AttachmentMeta[] = files.flatMap((item) => item.attachment ? [libraryFileToAttachmentMeta(item.attachment)] : []);
+    if (onSend({ text, attachments, webSearch })) {
       for (const f of files) if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
       setText("");
       setFiles([]);
@@ -281,8 +363,8 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
               aria-label="Attachments"
             >
               <AnimatePresence initial={false}>
-                {files.map((item) => (
-                  <FileChip key={item.id} item={item} onRemove={() => removeFile(item.id)} />
+              {files.map((item) => (
+                  <FileChip key={item.id} item={item} onRemove={() => removeFile(item.id)} onRetry={() => retryFile(item.id)} />
                 ))}
               </AnimatePresence>
             </motion.ul>
@@ -319,7 +401,7 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
           </p>
         ) : null}
 
-        {notice || (files.length > 0 && !CAPABILITIES.fileProcessing) || (webSearch && !CAPABILITIES.webSearch) ? (
+        {notice || (webSearch && !CAPABILITIES.webSearch) ? (
           <div className="space-y-1 px-5 pb-1.5" role="status">
             {notice ? (
               <p className="flex items-start gap-1.5 text-xs text-destructive">
@@ -327,11 +409,8 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
                 <span>{notice}</span>
               </p>
             ) : null}
-            {files.length > 0 && !CAPABILITIES.fileProcessing ? (
-              <p className="text-xs text-muted-foreground">Files stay in your browser for now. The model can&apos;t read them until uploads are connected.</p>
-            ) : null}
             {webSearch && !CAPABILITIES.webSearch ? (
-              <p className="text-xs text-muted-foreground">Web search isn&apos;t connected yet, so answers won&apos;t include live results.</p>
+              <p className="text-xs text-muted-foreground">Orrera will search the web and show the sources it returns.</p>
             ) : null}
           </div>
         ) : null}
@@ -351,7 +430,7 @@ export function Composer({ variant, streaming, onSend, onStop, models, selectedM
               {text.length.toLocaleString("en-US")} / {MAX_MESSAGE_CHARS.toLocaleString("en-US")}
             </span>
           ) : null}
-          <VoiceButton dictation={dictation} />
+          <VoiceButton dictation={dictation} onCancel={() => { dictation.cancel(); setText(dictationStartTextRef.current); }} />
           <SendButton mode={streaming ? "stop" : "send"} disabled={!canSend} onClick={streaming ? onStop : submit} />
         </div>
       </div>

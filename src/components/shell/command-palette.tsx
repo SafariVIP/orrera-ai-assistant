@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import {
   Compass,
+  AudioLines,
   CornerDownLeft,
   Folder,
   Keyboard,
   Library,
+  Layers,
   MessageSquare,
   Moon,
   PanelLeft,
@@ -84,6 +86,8 @@ function PaletteBody({ close }: { close: () => void }) {
       { id: "a-projects", group: "Actions", label: "Go to Projects", icon: Folder, run: () => go("/projects") },
       { id: "a-library", group: "Actions", label: "Go to Library", icon: Library, run: () => go("/library") },
       { id: "a-explore", group: "Actions", label: "Explore workspaces", icon: Compass, run: () => go("/explore") },
+      { id: "a-workspaces", group: "Actions", label: "Open AI workspaces", icon: Layers, run: () => go("/workspaces") },
+      { id: "a-voice", group: "Actions", label: "Open Voice studio", icon: AudioLines, run: () => go("/voice") },
       { id: "a-settings", group: "Actions", label: "Open settings", icon: Settings, run: () => go("/settings") },
       {
         id: "a-theme",

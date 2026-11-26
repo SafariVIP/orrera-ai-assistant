@@ -8,7 +8,8 @@
  * Run a trademark check before launching under any name.
  */
 export const BRAND = {
-  name: "Orrery",
+  name: "Orrera",
+  modelName: "Orrera Cascade v1",
   tagline: "A calmer way to think with AI.",
   description: "A focused AI workspace for writing, research, code and analysis.",
   /**

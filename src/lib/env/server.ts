@@ -14,3 +14,8 @@ export function serverEnv(): ServerEnv {
 export function isGeminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
 }
+
+export function isAIConfigured(): boolean {
+  return ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENCODE_API_KEY"]
+    .some((name) => Boolean(process.env[name]?.trim()));
+}

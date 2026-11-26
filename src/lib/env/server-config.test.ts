@@ -7,7 +7,6 @@ test("server configuration defaults models and allows a missing key for build an
   assert.equal(env.GEMINI_API_KEY, undefined);
   assert.equal(env.GEMINI_DEFAULT_MODEL, "gemini-3.5-flash");
   assert.equal(env.GEMINI_FAST_MODEL, "gemini-3.5-flash-lite");
-  assert.equal(env.RATE_LIMIT_CHAT_PER_MINUTE, 20);
 });
 
 test("server config validates model identifiers and never echoes secret values", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowRight, Code, Compass, GraduationCap, Layers, PenLine, Search, Telescope, Zap, type IconComponent } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
@@ -48,6 +49,10 @@ export function ExplorePage() {
       title="Explore"
       description="Start from a workspace: a role for the assistant, a way of working and a first prompt."
     >
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-jade-fill/25 bg-jade-fill/5 p-4">
+        <div><p className="text-sm font-medium">Need a dedicated workspace?</p><p className="mt-1 text-xs text-muted-foreground">Open the coding studio, data analysis, writing desk, learning, math, or creative tools.</p></div>
+        <Button variant="outline" size="sm" asChild><Link href="/workspaces">Browse AI workspaces <ArrowRight /></Link></Button>
+      </div>
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative sm:max-w-xs sm:flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />

@@ -3,7 +3,7 @@ import "server-only";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { AppError, errorResponse } from "@/lib/api/errors";
-import { rateLimiter } from "@/lib/api/rate-limit";
+import { limitAuthenticatedUser, type RateLimitScope } from "@/lib/api/rate-limit";
 import { logger } from "@/lib/logger";
 import { createClient, getAuthUser, type AuthUser, type ServerSupabase } from "@/lib/supabase/server";
 
@@ -21,7 +21,7 @@ type AuthedRouteOptions<TBody> = {
   /** Zod schema for the JSON body. Omit for routes without a body. */
   body?: z.ZodType<TBody>;
   maxBodyBytes?: number;
-  rateLimit?: { name: string; max: number; windowMs: number };
+  rateLimit?: { name: RateLimitScope; max: number; windowMs: number };
 };
 
 /**
@@ -35,13 +35,17 @@ export function authedRoute<TBody = undefined>(
   return async function route(request: NextRequest): Promise<Response> {
     const requestId = crypto.randomUUID();
     try {
-      const supabase = await createClient();
+      const origin = request.headers.get("origin");
+      if (origin && origin !== request.nextUrl.origin) {
+        throw new AppError("FORBIDDEN", "This request is not allowed.");
+      }
+      const supabase = await createClient(request.signal);
       const user = await getAuthUser(supabase);
       if (!user) throw new AppError("UNAUTHORIZED", "Please sign in to continue.");
 
       if (options.rateLimit) {
-        const { name, max, windowMs } = options.rateLimit;
-        const result = await rateLimiter.limit(`${name}:${user.id}`, max, windowMs);
+        const { name } = options.rateLimit;
+        const result = await limitAuthenticatedUser(supabase, name, user.id);
         if (!result.success) {
           const retryAfter = Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1000));
           throw new AppError("RATE_LIMITED", "Too many requests. Please wait a moment.", undefined, {

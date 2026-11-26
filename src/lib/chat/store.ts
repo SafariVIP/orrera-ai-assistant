@@ -5,6 +5,7 @@ import { buildHistory } from "./history";
 import { newId } from "./ids";
 import { buildSampleData } from "./sample-data";
 import { deriveTitle } from "./title";
+import { normalizeWebSources } from "@/lib/web/types";
 import {
   PROJECT_COLORS,
   type AttachmentMeta,
@@ -27,6 +28,7 @@ export type ChatState = {
 export type RunContext = {
   model?: string;
   systemInstruction?: string;
+  webSearch?: boolean;
   /** "unavailable" means the backend is known not to work (e.g. UI preview without Supabase). */
   backend: "ready" | "unavailable";
   /** Error code recorded when the backend is unavailable. Defaults to PREVIEW_MODE. */
@@ -76,6 +78,11 @@ function sanitizeMessage(raw: unknown): Message | null {
   const message: Message = { id, role, text: str(raw.text), createdAt: num(raw.createdAt, 0), status };
   if (isRecord(raw.error)) message.error = { code: str(raw.error.code, "INTERNAL"), message: str(raw.error.message) };
   if (typeof raw.model === "string") message.model = raw.model;
+  if (raw.webSearch === true) message.webSearch = true;
+  const sources = normalizeWebSources(raw.sources);
+  if (sources.length) message.sources = sources;
+  if (Array.isArray(raw.searchQueries)) message.searchQueries = raw.searchQueries.filter((query): query is string => typeof query === "string").slice(0, 5);
+  if (typeof raw.searchRetrievedAt === "string" && Number.isFinite(Date.parse(raw.searchRetrievedAt))) message.searchRetrievedAt = raw.searchRetrievedAt;
   if (Array.isArray(raw.attachments)) {
     message.attachments = raw.attachments.flatMap((a): AttachmentMeta[] =>
       isRecord(a) && typeof a.id === "string" && typeof a.name === "string"
@@ -168,17 +175,16 @@ function isAbortError(err: unknown): boolean {
 }
 
 /**
- * Client-side conversation store (development phase): conversations, projects
- * and saved items live in localStorage. It is framework-free so it can be unit
- * tested; React reads it through `useChatStore`. The persistence boundary is
- * this file only, so a Supabase-backed implementation can replace it later
- * without touching components.
+ * Client-side chat state and streaming lifecycle. localStorage is a
+ * per-account browser cache; `src/lib/persistence/client-sync.ts` hydrates it
+ * from and syncs changes to the authenticated Supabase account.
  */
 export function createChatStore(deps: StoreDeps = {}) {
   const now = deps.now ?? Date.now;
   const makeId = deps.id ?? newId;
   const stream = deps.stream ?? streamChat;
-  const storageKey = `${BRAND.storageNamespace}:data:v1`;
+  let storageKey = `${BRAND.storageNamespace}:data:v1`;
+  const legacyStorageKey = storageKey;
 
   const getStorage = (): StorageLike | null => {
     if (deps.storage !== undefined) return deps.storage;
@@ -207,7 +213,14 @@ export function createChatStore(deps: StoreDeps = {}) {
   const serialize = (): string => {
     const data: PersistedState = {
       version: 1,
-      conversations: state.conversations,
+      conversations: state.conversations.map((conversation) => ({
+        ...conversation,
+        messages: conversation.messages.map((message) => {
+          const persisted = { ...message };
+          delete persisted.searchSuggestionsHtml;
+          return persisted;
+        }),
+      })),
       projects: state.projects,
       saved: state.saved,
       sampleSeeded,
@@ -295,7 +308,7 @@ export function createChatStore(deps: StoreDeps = {}) {
         status: "error",
         error: {
           code: ctx.unavailableCode ?? "PREVIEW_MODE",
-          message: "Replies are off until Supabase and Gemini are configured.",
+          message: "Replies are off until Supabase and an AI provider are configured.",
         },
       });
       return;
@@ -318,12 +331,26 @@ export function createChatStore(deps: StoreDeps = {}) {
         messages: history,
         model: ctx.model,
         systemInstruction: ctx.systemInstruction,
+        webSearch: ctx.webSearch,
         signal: controller.signal,
       })) {
         if (event.type === "start") {
           model = event.model;
         } else if (event.type === "text") {
           queueText(conversationId, assistantId, event.text);
+        } else if (event.type === "sources") {
+          updateConversation(conversationId, (c) => ({
+            ...c,
+            messages: c.messages.map((message) => message.id === assistantId
+              ? {
+                  ...message,
+                  sources: event.sources,
+                  searchQueries: event.queries,
+                  searchRetrievedAt: event.retrievedAt,
+                  ...(event.suggestionsHtml ? { searchSuggestionsHtml: event.suggestionsHtml } : {}),
+                }
+              : message),
+          }));
         } else if (event.type === "error") {
           flushPending();
           finish(conversationId, assistantId, { status: "error", error: { code: event.code, message: event.message }, model });
@@ -363,13 +390,14 @@ export function createChatStore(deps: StoreDeps = {}) {
     }
   }
 
-  const placeholder = (model?: string): Message => ({
+  const placeholder = (model?: string, webSearch = false): Message => ({
     id: makeId(),
     role: "assistant",
     text: "",
     createdAt: now() + 1,
     status: "streaming",
     ...(model ? { model } : {}),
+    ...(webSearch ? { webSearch: true } : {}),
   });
 
   const isStreaming = (c: Conversation) => c.messages.some((m) => m.status === "streaming");
@@ -413,12 +441,12 @@ export function createChatStore(deps: StoreDeps = {}) {
     getServerState: () => serverState,
 
     /** Loads persisted data (browser only). Optionally seeds sample data once. */
-    init(options: { seedSamples?: boolean } = {}) {
+    init(options: { seedSamples?: boolean; deferReady?: boolean } = {}) {
       if (state.ready) return;
       const loaded = load();
       sampleSeeded = loaded?.sampleSeeded ?? false;
       let next: ChatState = {
-        ready: true,
+        ready: !options.deferReady,
         conversations: loaded?.conversations ?? [],
         projects: loaded?.projects ?? [],
         saved: loaded?.saved ?? [],
@@ -426,15 +454,47 @@ export function createChatStore(deps: StoreDeps = {}) {
       if (options.seedSamples && !sampleSeeded) {
         const sample = buildSampleData(now());
         next = {
-          ready: true,
+          ready: !options.deferReady,
           conversations: [...next.conversations, ...sample.conversations],
           projects: [...next.projects, ...sample.projects],
           saved: [...next.saved, ...sample.saved],
         };
         sampleSeeded = true;
       }
-      commit(next);
+      commit(next, !options.deferReady);
       attachListeners();
+    },
+
+    /** Switches the browser cache to an account-specific key after server auth. */
+    bindAccount(userId: string) {
+      if (!/^[0-9a-f-]{36}$/i.test(userId)) throw new Error("Invalid user ID.");
+      storageKey = `${legacyStorageKey}:${userId}`;
+      const storage = getStorage();
+      try {
+        const loaded = storage ? parsePersisted(storage.getItem(storageKey)) : null;
+        if (loaded) {
+          sampleSeeded = loaded.sampleSeeded;
+          commit({ ready: false, conversations: loaded.conversations, projects: loaded.projects, saved: loaded.saved }, false);
+        }
+      } catch {
+        // A blocked browser storage leaves the server as the source of truth.
+      }
+    },
+
+    /** Installs a server snapshot (or migrated local data) and persists its cache. */
+    hydrate(data: Pick<ChatState, "conversations" | "projects" | "saved">) {
+      sampleSeeded = false;
+      commit({ ready: true, conversations: data.conversations, projects: data.projects, saved: data.saved }, false);
+      flushPersist();
+    },
+
+    getLegacySnapshot() {
+      try {
+        const storage = getStorage();
+        return storage ? parsePersisted(storage.getItem(legacyStorageKey)) : null;
+      } catch {
+        return null;
+      }
     },
 
     getConversation: (id: string) => state.conversations.find((c) => c.id === id),
@@ -465,7 +525,7 @@ export function createChatStore(deps: StoreDeps = {}) {
         status: "done",
         ...(attachments ? { attachments } : {}),
       };
-      const assistant = placeholder(input.model);
+      const assistant = placeholder(input.model, input.webSearch);
 
       let conversation: Conversation;
       if (existing) {
@@ -503,7 +563,7 @@ export function createChatStore(deps: StoreDeps = {}) {
       if (!last) return { ok: false, reason: "empty" };
       const base = last.role === "assistant" ? conversation.messages.slice(0, -1) : conversation.messages;
       if (base[base.length - 1]?.role !== "user") return { ok: false, reason: "empty" };
-      const assistant = placeholder(ctx.model);
+      const assistant = placeholder(ctx.model, ctx.webSearch);
       commit({
         ...state,
         conversations: state.conversations.map((c) =>

@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { AppError, errorResponse } from "@/lib/api/errors";
 import { getClientIdentifier } from "@/lib/api/client-identifier";
-import { rateLimiter } from "@/lib/api/rate-limit";
+import { rateLimiter, type RateLimitScope } from "@/lib/api/rate-limit";
 import { logger } from "@/lib/logger";
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
@@ -14,7 +14,7 @@ export type PublicRouteContext<TBody> = { request: NextRequest; body: TBody; req
 type PublicRouteOptions<TBody> = {
   body?: z.ZodType<TBody>;
   maxBodyBytes?: number;
-  rateLimit?: { name: string; max: number; windowMs: number };
+  rateLimit?: { name: RateLimitScope; max: number; windowMs: number };
 };
 
 /** Validates local guest requests and rate-limits them by client address. */

@@ -4,15 +4,18 @@ import { MotionConfig } from "motion/react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChatSurface } from "@/components/chat/chat-surface";
+import { Button } from "@/components/ui/button";
 import { ToastViewport } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OPTIMISTIC_HOME, optimisticConversation } from "@/lib/chat/active";
 import { draftStore } from "@/lib/chat/draft";
 import { chatStore } from "@/lib/chat/store";
+import { startAccountSync } from "@/lib/persistence/client-sync";
 import type { ModelChoice, ServiceStatus, ShellUser } from "@/lib/chat/types";
 import { useActiveConversation } from "@/lib/chat/use-active-conversation";
 import { motionPref, sidebarPref } from "@/lib/prefs";
 import { useSystemThemeSync } from "@/lib/theme/use-theme";
+import { toast } from "@/components/ui/toast";
 import { focusComposer, isEditableTarget } from "@/lib/ui/focus";
 import { useMediaQuery } from "@/lib/ui/use-media-query";
 import { AmbientBackground } from "./ambient-background";
@@ -35,6 +38,13 @@ export function AppShell({ user, models, status, children }: Props) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPath, setDrawerPath] = useState(pathname);
+  const [accountSync, setAccountSync] = useState<{ userId: string | null; phase: "loading" | "ready" | "error"; error: string | null; attempt: number }>(
+    { userId: user.id, phase: user.preview || !status.supabase ? "ready" : "loading", error: null, attempt: 0 },
+  );
+  const accountDataReady = user.preview || !status.supabase || (user.id !== null && accountSync.userId === user.id && accountSync.phase === "ready");
+  const accountDataError = status.supabase && !user.preview && !user.id
+    ? "The signed-in profile is missing its account ID. Sign out and sign in again."
+    : accountSync.userId === user.id && accountSync.phase === "error" ? accountSync.error : null;
   const { chatRoute, isHome } = useActiveConversation();
 
   // Adjust state while rendering (no effect): close the drawer after navigating or when the viewport grows.
@@ -46,10 +56,37 @@ export function AppShell({ user, models, status, children }: Props) {
 
   useSystemThemeSync();
 
-  // Load persisted conversations once (browser only). Sample data is seeded in UI preview mode only.
+  // Real accounts hydrate from Supabase before any browser cache is rendered.
   useEffect(() => {
-    chatStore.init({ seedSamples: status.preview });
-  }, [status.preview]);
+    if (user.preview || !status.supabase) {
+      chatStore.init({ seedSamples: status.preview });
+      return;
+    }
+    if (!user.id) return;
+
+    chatStore.init({ deferReady: true });
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+    const controller = new AbortController();
+    void startAccountSync(user.id, (message) => toast(message, "error"), controller.signal)
+      .then((dispose) => {
+        if (cancelled) dispose();
+        else {
+          stop = dispose;
+          setAccountSync({ userId: user.id, phase: "ready", error: null, attempt: accountSync.attempt });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setAccountSync({ userId: user.id, phase: "error", error: error instanceof Error ? error.message : "Couldn't load your account data.", attempt: accountSync.attempt });
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+      stop?.();
+    };
+  }, [status.preview, status.supabase, user.id, user.preview, accountSync.attempt]);
 
   // First paint comes from the inline script; these keep the DOM in step when the user changes a preference.
   useEffect(() => {
@@ -127,21 +164,42 @@ export function AppShell({ user, models, status, children }: Props) {
             >
               Skip to content
             </a>
-            <div className="flex h-dvh w-full overflow-hidden bg-background">
-              <aside aria-label="Sidebar" className="sb-docked hidden shrink-0 border-r bg-sidebar lg:flex">
-                <Sidebar variant="docked" />
-              </aside>
-              <div className="relative flex min-w-0 flex-1 flex-col">
-                <AmbientBackground intensity={chatRoute && isHome ? "high" : "low"} />
-                <TopBar />
-                <main id="main" tabIndex={-1} className="relative z-10 flex min-h-0 flex-1 flex-col outline-none">
-                  {chatRoute ? <ChatSurface /> : <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
-                </main>
+            {accountDataReady ? (
+              <>
+                <div className="flex h-dvh w-full overflow-hidden bg-background">
+                  <aside aria-label="Sidebar" className="sb-docked hidden shrink-0 border-r bg-sidebar lg:flex">
+                    <Sidebar variant="docked" />
+                  </aside>
+                  <div className="relative flex min-w-0 flex-1 flex-col">
+                    <AmbientBackground intensity={chatRoute && isHome ? "high" : "low"} />
+                    <TopBar />
+                    <main id="main" tabIndex={-1} className="relative z-10 flex min-h-0 flex-1 flex-col outline-none">
+                      {chatRoute ? <ChatSurface /> : <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
+                    </main>
+                  </div>
+                </div>
+                <MobileDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />
+                <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+                <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+              </>
+            ) : (
+              <div className="flex min-h-dvh w-full items-center justify-center bg-background px-5">
+                <div className="w-full max-w-sm rounded-3xl border bg-card p-6 text-center shadow-pop">
+                  {accountDataError ? (
+                    <>
+                      <h1 className="font-display text-2xl tracking-tight">Account data unavailable</h1>
+                      <p role="alert" className="mt-2 text-sm text-muted-foreground">{accountDataError}</p>
+                      <Button className="mt-5" onClick={() => setAccountSync((current) => ({ userId: user.id, phase: "loading", error: null, attempt: current.attempt + 1 }))}>Try again</Button>
+                    </>
+                  ) : (
+                    <>
+                      <span aria-hidden="true" className="mx-auto block size-6 animate-spin rounded-full border-2 border-brand border-r-transparent" />
+                      <p className="mt-3 text-sm text-muted-foreground">Loading your account data…</p>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-            <MobileDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />
-            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-            <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+            )}
             <ToastViewport />
           </MotionConfig>
         </TooltipProvider>

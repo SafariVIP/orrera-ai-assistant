@@ -2,6 +2,7 @@
 node_modules/
 # next
 .next/
+.next-*/
 out/
 build/
 next-env.d.ts

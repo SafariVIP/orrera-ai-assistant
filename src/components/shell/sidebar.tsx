@@ -7,10 +7,12 @@ import { BrandLogo } from "@/components/brand/brand-logo";
 import { BrandMark } from "@/components/brand/brand-mark";
 import {
   Compass,
+  AudioLines,
   Download,
   Ellipsis,
   Folder,
   Library,
+  Layers,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -18,6 +20,7 @@ import {
   Plus,
   Search,
   Settings,
+  Telescope,
   Trash2,
   type IconComponent,
 } from "@/components/icons";
@@ -273,6 +276,9 @@ export function Sidebar({ variant, onNavigate }: { variant: "docked" | "drawer";
 
       <nav aria-label="Primary" className="shrink-0 space-y-0.5 px-2.5 pt-2">
         <NavItem href="/projects" icon={Folder} label="Projects" active={pathname.startsWith("/projects")} onNavigate={onNavigate} tooltip={tooltips} />
+        <NavItem href="/research" icon={Telescope} label="Deep Research" active={pathname.startsWith("/research")} onNavigate={onNavigate} tooltip={tooltips} />
+        <NavItem href="/voice" icon={AudioLines} label="Voice studio" active={pathname.startsWith("/voice")} onNavigate={onNavigate} tooltip={tooltips} />
+        <NavItem href="/workspaces" icon={Layers} label="AI workspaces" active={pathname.startsWith("/workspaces")} onNavigate={onNavigate} tooltip={tooltips} />
         <NavItem href="/library" icon={Library} label="Library" active={pathname.startsWith("/library")} onNavigate={onNavigate} tooltip={tooltips} />
         <NavItem href="/explore" icon={Compass} label="Explore" active={pathname.startsWith("/explore")} onNavigate={onNavigate} tooltip={tooltips} />
       </nav>

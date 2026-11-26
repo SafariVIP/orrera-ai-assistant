@@ -1,6 +1,7 @@
 import type { ChatStreamEvent } from "./events";
 import type { HistoryMessage } from "./history";
 import { readSseEvents } from "./sse";
+import { normalizeWebSources } from "@/lib/web/types";
 
 /** Error with a stable `code` the UI maps to friendly copy. Codes mirror ErrorCode on the server, plus client-side ones. */
 export class ChatClientError extends Error {
@@ -19,6 +20,7 @@ export type StreamChatParams = {
   messages: HistoryMessage[];
   model?: string;
   systemInstruction?: string;
+  webSearch?: boolean;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   endpoint?: string;
@@ -31,6 +33,15 @@ function parseStreamEvent(value: unknown): ChatStreamEvent | null {
     return { type: "start", model: event.model, requestId: event.requestId };
   }
   if (event.type === "text" && typeof event.text === "string") return { type: "text", text: event.text };
+  if (event.type === "sources" && typeof event.retrievedAt === "string") {
+    return {
+      type: "sources",
+      sources: normalizeWebSources(event.sources),
+      queries: Array.isArray(event.queries) ? event.queries.filter((query): query is string => typeof query === "string").slice(0, 5) : [],
+      retrievedAt: event.retrievedAt,
+      ...(typeof event.suggestionsHtml === "string" ? { suggestionsHtml: event.suggestionsHtml.slice(0, 40_000) } : {}),
+    };
+  }
   if (event.type === "error" && typeof event.code === "string" && typeof event.message === "string") {
     return { type: "error", code: event.code, message: event.message };
   }
@@ -76,6 +87,7 @@ export async function* streamChat(params: StreamChatParams): AsyncGenerator<Chat
         messages: params.messages,
         ...(params.model ? { model: params.model } : {}),
         ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
+        ...(params.webSearch ? { webSearch: true } : {}),
       }),
       signal: params.signal,
     });

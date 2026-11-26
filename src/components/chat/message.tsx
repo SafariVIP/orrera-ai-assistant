@@ -2,7 +2,7 @@
 
 import { motion } from "motion/react";
 import Link from "next/link";
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { Bookmark, BookmarkCheck, Check, CircleAlert, Copy, File, FileText, ImageIcon, RotateCcw, Square } from "@/components/icons";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,12 @@ import { useChatStore } from "@/lib/chat/use-chat-store";
 import { useCopy } from "@/lib/ui/use-copy";
 import { cn, formatBytes } from "@/lib/utils";
 import { MarkdownContent } from "./markdown";
+import { WebSources } from "./web-sources";
+import { SpeechReplyControls } from "@/components/voice/speech-controls";
+import { usePref } from "@/lib/use-pref";
+import { voicePreferencesPref } from "@/lib/prefs";
+import { speakText } from "@/lib/ui/speech-playback";
+import { markdownToPlain } from "@/lib/chat/plain";
 
 const EASE_OUT: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const ENTER = { duration: 0.38, ease: EASE_OUT };
@@ -25,15 +31,15 @@ const hoverOnly =
 function AttachmentChip({ file }: { file: AttachmentMeta }) {
   const Icon = file.type.startsWith("image/") ? ImageIcon : file.type.startsWith("text/") || file.type === "application/pdf" ? FileText : File;
   return (
-    <span className="inline-flex max-w-full items-center gap-2 rounded-xl border bg-card px-2.5 py-1.5 text-xs">
+    <Link href={`/api/files/${encodeURIComponent(file.id)}/download`} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-2 rounded-xl border bg-card px-2.5 py-1.5 text-xs outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/40" aria-label={`Preview ${file.name}`}>
       <Icon className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate font-medium">{file.name}</span>
       <span className="shrink-0 text-muted-foreground">{formatBytes(file.size)}</span>
-    </span>
+    </Link>
   );
 }
 
-export function ThinkingIndicator() {
+export function ThinkingIndicator({ label = "Thinking…" }: { label?: string }) {
   return (
     <div role="status" className="flex items-center gap-2.5 py-2 text-sm text-muted-foreground">
       <span className="flex items-center gap-1" aria-hidden="true">
@@ -41,7 +47,7 @@ export function ThinkingIndicator() {
           <span key={i} className="thinking-dot" style={{ animationDelay: `${i * 0.16}s` }} />
         ))}
       </span>
-      <span>Thinking…</span>
+      <span>{label}</span>
     </div>
   );
 }
@@ -133,6 +139,15 @@ function AssistantMessage({
   const key = responseSaveKey(message.id);
   const saved = useChatStore((s) => s.saved.some((item) => item.key === key));
   const { copied, copy } = useCopy();
+  const speechPreferences = usePref(voicePreferencesPref);
+  const wasStreaming = useRef(streaming);
+
+  useEffect(() => {
+    if (wasStreaming.current && !streaming && hasText && isLast && speechPreferences.autoPlay) {
+      speakText(message.id, markdownToPlain(message.text, 32_000), speechPreferences);
+    }
+    wasStreaming.current = streaming;
+  }, [hasText, isLast, message.id, message.text, speechPreferences, streaming]);
 
   const onSave = () => {
     const nowSaved = chatStore.toggleSaved({
@@ -158,8 +173,21 @@ function AssistantMessage({
         <BrandMark size={26} state={streaming ? "thinking" : "static"} />
       </div>
       <div className="min-w-0 flex-1">
-        {streaming && !hasText ? <ThinkingIndicator /> : null}
+        {streaming && !hasText ? <ThinkingIndicator label={message.webSearch ? "Searching the web and preparing a cited answer…" : undefined} /> : null}
         {hasText ? <MarkdownContent text={message.text} messageId={message.id} conversationId={conversationId} streaming={streaming} /> : null}
+
+        {message.webSearch && hasText && !streaming ? (
+          <>
+            <p className="mt-3 text-xs text-muted-foreground">AI-generated explanation grounded in live Google Search results.</p>
+            {message.sources?.length ? (
+              <WebSources sources={message.sources} retrievedAt={message.searchRetrievedAt} queries={message.searchQueries} suggestions={message.searchSuggestionsHtml} />
+            ) : (
+              <p className="mt-3 rounded-xl border border-amber/30 bg-amber/5 px-3 py-2 text-xs text-muted-foreground">
+                Orrera Search returned no verifiable source links for this answer. Its explanation is not source-checked.
+              </p>
+            )}
+          </>
+        ) : null}
 
         {message.status === "error" ? <Notice message={message} canRetry={isLast} onRetry={onRetry} /> : null}
 
@@ -171,6 +199,7 @@ function AssistantMessage({
 
         {!streaming && hasText ? (
           <div className={cn("-ml-2 mt-2 flex items-center gap-0.5", hoverOnly, isLast && "[@media(hover:hover)]:opacity-100")}>
+            <SpeechReplyControls id={message.id} text={markdownToPlain(message.text, 32_000)} compact />
             <Tooltip label={copied ? "Copied" : "Copy"}>
               <Button
                 variant="ghost"

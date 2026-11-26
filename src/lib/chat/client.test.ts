@@ -26,14 +26,14 @@ test("streams typed events from a successful response", async () => {
   assert.deepEqual(got, events);
 });
 
-test("sends model and system instruction only when provided", async () => {
+test("sends model, system instruction and web search only when enabled", async () => {
   let body = "";
   const fetchImpl = (async (_url: string, init?: RequestInit) => {
     body = String(init?.body);
     return new Response(sse([{ type: "start", model: "gem", requestId: "r" }, { type: "done" }]), { status: 200 });
   }) as unknown as typeof fetch;
-  await collect(streamChat({ messages: [{ role: "user", content: "x" }], model: "gem", fetchImpl }));
-  assert.deepEqual(JSON.parse(body), { messages: [{ role: "user", content: "x" }], model: "gem" });
+  await collect(streamChat({ messages: [{ role: "user", content: "x" }], model: "gem", webSearch: true, fetchImpl }));
+  assert.deepEqual(JSON.parse(body), { messages: [{ role: "user", content: "x" }], model: "gem", webSearch: true });
 });
 
 test("reports an interrupted response when the stream closes without completion", async () => {

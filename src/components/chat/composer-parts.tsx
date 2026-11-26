@@ -1,19 +1,30 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, ChevronDown, File, FileText, Globe, ImageIcon, Mic, MicOff, Sparkles, Square, X } from "@/components/icons";
+import { ArrowUp, ChevronDown, File, FileText, Globe, ImageIcon, LoaderCircle, Mic, MicOff, RotateCcw, Sparkles, Square, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuLabel, MenuRadioGroup, MenuRadioItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CAPABILITIES } from "@/config/capabilities";
 import type { ModelChoice } from "@/lib/chat/types";
 import type { useDictation } from "@/lib/ui/use-dictation";
+import type { LibraryFile } from "@/lib/files/library";
 import { cn, formatBytes } from "@/lib/utils";
 
 export const pill =
   "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-transparent px-3 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 data-[state=open]:bg-accent data-[state=open]:text-foreground sm:h-8";
 
-export type PendingFile = { id: string; file: File; previewUrl: string | null };
+export type PendingFile = {
+  id: string;
+  file: File;
+  previewUrl: string | null;
+  projectId?: string;
+  state: "uploading" | "uploaded" | "error";
+  progress: number;
+  attachment?: LibraryFile;
+  duplicate?: boolean;
+  error?: string;
+};
 
 export function ModelPicker({ models, value, onChange }: { models: ModelChoice[]; value: string; onChange: (id: string) => void }) {
   const current = models.find((m) => m.id === value) ?? models[0];
@@ -44,7 +55,7 @@ export function ModelPicker({ models, value, onChange }: { models: ModelChoice[]
 
 export function SearchToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
   return (
-    <Tooltip label={CAPABILITIES.webSearch ? "Search the web" : "Search the web (not connected yet)"}>
+    <Tooltip label={CAPABILITIES.webSearch ? "Search the web with Orrera" : "Search the web (not connected yet)"}>
       <button
         type="button"
         aria-pressed={active}
@@ -73,12 +84,12 @@ function WaveBars() {
   );
 }
 
-export function VoiceButton({ dictation }: { dictation: ReturnType<typeof useDictation> }) {
+export function VoiceButton({ dictation, onCancel }: { dictation: ReturnType<typeof useDictation>; onCancel: () => void }) {
   const { supported, listening, toggle, error } = dictation;
   const label = !supported ? "Voice input isn't supported in this browser" : listening ? "Stop dictation" : "Dictate with your voice";
   return (
     <Tooltip label={label}>
-      <span className="inline-flex">
+      <span className="inline-flex items-center gap-0.5">
         <Button
           variant="ghost"
           size="icon-sm"
@@ -90,6 +101,11 @@ export function VoiceButton({ dictation }: { dictation: ReturnType<typeof useDic
         >
           {listening ? <WaveBars /> : error ? <MicOff /> : <Mic />}
         </Button>
+        {listening ? (
+          <Button variant="ghost" size="icon-sm" aria-label="Cancel dictation" title="Cancel dictation" onClick={onCancel}>
+            <X />
+          </Button>
+        ) : null}
       </span>
     </Tooltip>
   );
@@ -131,7 +147,7 @@ export function SendButton({ mode, disabled, onClick }: { mode: "send" | "stop";
   );
 }
 
-export function FileChip({ item, onRemove }: { item: PendingFile; onRemove: () => void }) {
+export function FileChip({ item, onRemove, onRetry }: { item: PendingFile; onRemove: () => void; onRetry: () => void }) {
   const { file, previewUrl } = item;
   const Icon = file.type.startsWith("image/") ? ImageIcon : file.type.startsWith("text/") || file.type === "application/pdf" ? FileText : File;
   return (
@@ -151,14 +167,31 @@ export function FileChip({ item, onRemove }: { item: PendingFile; onRemove: () =
           <Icon className="size-4" />
         )}
       </span>
-      <span className="min-w-0">
+      <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{file.name}</span>
-        <span className="block text-muted-foreground">{formatBytes(file.size)}</span>
+        <span className="flex items-center gap-1.5 text-muted-foreground">
+          {formatBytes(file.size)}
+          {item.state === "uploading" ? <><span aria-hidden="true">·</span><span>{item.progress >= 98 ? "Saving" : `${item.progress}%`}</span></> : null}
+          {item.state === "uploaded" ? <><span aria-hidden="true">·</span><span>Ready</span></> : null}
+          {item.state === "error" ? <><span aria-hidden="true">·</span><span className="text-destructive">Upload failed</span></> : null}
+        </span>
+        {item.state === "uploading" ? (
+          <span className="mt-1 block h-1 overflow-hidden rounded-full bg-border" role="progressbar" aria-label={`Uploading ${file.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.progress}>
+            <span className="block h-full rounded-full bg-jade transition-[width]" style={{ width: `${item.progress}%` }} />
+          </span>
+        ) : null}
+        {item.state === "error" && item.error ? <span className="mt-1 block max-w-40 text-[10px] leading-snug text-destructive" title={item.error}>{item.error}</span> : null}
       </span>
+      {item.state === "uploading" ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-jade" /> : null}
+      {item.state === "error" ? (
+        <button type="button" onClick={onRetry} aria-label={`Retry upload for ${file.name}`} className="absolute right-8 top-1.5 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+          <RotateCcw className="size-3.5" />
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onRemove}
-        aria-label={`Remove ${file.name}`}
+        aria-label={item.state === "uploading" ? `Cancel upload for ${file.name}` : `Remove ${file.name}`}
         className="absolute right-1.5 top-1.5 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <X className="size-3.5" />

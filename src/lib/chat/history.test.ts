@@ -20,6 +20,13 @@ test("maps roles and keeps order", () => {
   ]);
 });
 
+test("keeps attachment-only user turns and their file IDs for follow-up analysis", () => {
+  const user = { ...m("user", ""), attachments: [{ id: "3e39452d-d8ed-4f0a-86e2-f48dcc2b5318", name: "brief.pdf", size: 2048, type: "application/pdf" }] };
+  const history = buildHistory([user, m("assistant", "The brief says ..."), m("user", "Summarize the second section")]);
+  assert.deepEqual(history[0], { role: "user", content: "", attachmentIds: ["3e39452d-d8ed-4f0a-86e2-f48dcc2b5318"] });
+  assert.deepEqual(history[2], { role: "user", content: "Summarize the second section" });
+});
+
 test("skips failed, in-flight and empty assistant messages and merges the resulting user run", () => {
   const history = buildHistory([
     m("user", "first"),

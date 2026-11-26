@@ -34,26 +34,43 @@ export type DictationError = "denied" | "unavailable" | "unknown" | null;
  * Final phrases are passed to `onFinal`; interim text is exposed for display.
  * This is dictation only, not the Live API voice mode planned for Part 8.
  */
-export function useDictation(onFinal: (text: string) => void) {
+export function useDictation(onFinal: (text: string) => void, onStart?: () => void, language?: string) {
   const supported = useSyncExternalStore(noopSubscribe, () => getCtor() !== null, () => false);
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState("");
   const [error, setError] = useState<DictationError>(null);
   const recognition = useRef<Recognition | null>(null);
   const onFinalRef = useRef(onFinal);
+  const onStartRef = useRef(onStart);
+  const languageRef = useRef(language);
   useEffect(() => {
     onFinalRef.current = onFinal;
   }, [onFinal]);
+  useEffect(() => {
+    onStartRef.current = onStart;
+    languageRef.current = language;
+  }, [onStart, language]);
 
   const stop = useCallback(() => {
     recognition.current?.stop();
+  }, []);
+
+  const cancel = useCallback(() => {
+    const current = recognition.current;
+    if (!current) return;
+    recognition.current = null;
+    current.onend = null;
+    current.abort();
+    setListening(false);
+    setInterim("");
+    setError(null);
   }, []);
 
   const start = useCallback(() => {
     const Ctor = getCtor();
     if (!Ctor || recognition.current) return;
     const rec = new Ctor();
-    rec.lang = navigator.language || "en-US";
+    rec.lang = languageRef.current || navigator.language || "en-US";
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (event) => {
@@ -79,6 +96,7 @@ export function useDictation(onFinal: (text: string) => void) {
     };
     recognition.current = rec;
     setError(null);
+    onStartRef.current?.();
     try {
       rec.start();
       setListening(true);
@@ -95,5 +113,5 @@ export function useDictation(onFinal: (text: string) => void) {
 
   useEffect(() => () => recognition.current?.abort(), []);
 
-  return { supported, listening, interim, error, start, stop, toggle };
+  return { supported, listening, interim, error, start, stop, cancel, toggle };
 }

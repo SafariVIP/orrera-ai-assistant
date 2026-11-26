@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { tryPublicEnv } from "@/lib/env/public";
 import { isUiPreview } from "@/lib/preview";
+import { createContentSecurityPolicy } from "@/lib/security/csp";
 
 /** Pages that require a signed-in user. API routes enforce auth themselves. */
 const PROTECTED_PREFIXES = ["/chat", "/projects", "/library", "/explore", "/settings", "/files"];
@@ -18,10 +19,24 @@ function isProtected(pathname: string) {
  * dev server still runs.
  */
 export async function updateSession(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const env = tryPublicEnv();
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const policy = createContentSecurityPolicy({
+    nonce,
+    development: process.env.NODE_ENV === "development",
+    supabaseUrl: env?.NEXT_PUBLIC_SUPABASE_URL,
+  });
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", policy);
+  const next = () => {
+    const result = NextResponse.next({ request: { headers: requestHeaders } });
+    result.headers.set("Content-Security-Policy", policy);
+    return result;
+  };
+  let response = next();
   // UI preview (development only, see src/lib/preview.ts) skips the auth redirect so the interface can be reviewed.
   if (isUiPreview()) return response;
-  const env = tryPublicEnv();
   if (!env) return response;
 
   const supabase = createServerClient(
@@ -34,7 +49,9 @@ export async function updateSession(request: NextRequest) {
         },
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-          response = NextResponse.next({ request });
+          const updatedCookies = request.headers.get("cookie");
+          if (updatedCookies) requestHeaders.set("cookie", updatedCookies);
+          response = next();
           cookiesToSet.forEach(({ name, value, options }) =>
             response.cookies.set(name, value, options),
           );
@@ -51,14 +68,18 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", request.nextUrl.pathname);
-    return NextResponse.redirect(url);
+    const redirect = NextResponse.redirect(url);
+    redirect.headers.set("Content-Security-Policy", policy);
+    return redirect;
   }
 
   if (signedIn && request.nextUrl.pathname === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     url.search = "";
-    return NextResponse.redirect(url);
+    const redirect = NextResponse.redirect(url);
+    redirect.headers.set("Content-Security-Policy", policy);
+    return redirect;
   }
 
   return response;

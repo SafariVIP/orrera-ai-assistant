@@ -18,7 +18,7 @@ import { conversationHref } from "@/lib/chat/route-utils";
 import { chatStore } from "@/lib/chat/store";
 import { useActiveConversation } from "@/lib/chat/use-active-conversation";
 import { useChatStore } from "@/lib/chat/use-chat-store";
-import { instructionsPref, modelPref } from "@/lib/prefs";
+import { instructionsPref, languagePref, modelPref, webSearchPref } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { Composer, type ComposerChip, type ComposerSendPayload } from "./composer";
@@ -66,6 +66,8 @@ export function ChatSurface() {
   const projects = useChatStore((s) => s.projects);
   const modelChoice = usePref(modelPref);
   const customInstructions = usePref(instructionsPref);
+  const language = usePref(languagePref);
+  const webSearch = usePref(webSearchPref);
 
   const knownModel = (candidate: string | undefined) => (candidate && models.some((m) => m.id === candidate) ? candidate : undefined);
   const selectedModel = knownModel(conversation?.model) ?? knownModel(modelChoice) ?? models[0]?.id ?? "";
@@ -74,12 +76,13 @@ export function ChatSurface() {
   const missing = id !== null && ready && !conversation;
 
   const send = useCallback(
-    ({ text, attachments }: ComposerSendPayload): boolean => {
-      const context = resolveChatContext({ conversation, draft, projects, customInstructions });
+      ({ text, attachments, webSearch: searchEnabled }: ComposerSendPayload): boolean => {
+      const context = resolveChatContext({ conversation, draft, projects, customInstructions, language });
       const outcome = chatStore.send({
         conversationId: conversation?.id,
         text,
         attachments,
+        webSearch: searchEnabled,
         model: selectedModel || undefined,
         systemInstruction: context.systemInstruction,
         projectId: context.projectId,
@@ -98,18 +101,19 @@ export function ChatSurface() {
       }
       return true;
     },
-    [conversation, draft, projects, customInstructions, selectedModel, status],
+    [conversation, draft, projects, customInstructions, language, selectedModel, status],
   );
 
   const retry = useCallback(() => {
     if (!conversation) return;
-    const context = resolveChatContext({ conversation, draft, projects, customInstructions });
+    const context = resolveChatContext({ conversation, draft, projects, customInstructions, language });
     chatStore.regenerate(conversation.id, {
       model: selectedModel || undefined,
       systemInstruction: context.systemInstruction,
+      webSearch: conversation.messages.at(-1)?.webSearch ?? webSearch,
       ...backendFor(status),
     });
-  }, [conversation, draft, projects, customInstructions, selectedModel, status]);
+  }, [conversation, draft, projects, customInstructions, language, selectedModel, status, webSearch]);
 
   const stop = useCallback(() => {
     if (conversation) chatStore.stop(conversation.id);
@@ -137,10 +141,10 @@ export function ChatSurface() {
         <Badge variant="amber">{status.localChat ? "Local chat" : "Preview mode"}</Badge>
         <span>
           {status.localChat
-            ? "Replies use Gemini. Conversations stay in this browser."
+            ? "Replies use Orrera Cascade v1. Conversations stay in this browser."
             : status.gemini
               ? "Replies are off in preview mode."
-              : "Add GEMINI_API_KEY to .env.local to enable replies."}
+              : "Add an AI provider key to .env.local to enable replies."}
         </span>
       </span>
     ) : (
@@ -195,6 +199,7 @@ export function ChatSurface() {
               models={models}
               selectedModel={selectedModel}
               onModelChange={changeModel}
+              projectId={conversation?.projectId ?? (isHome ? draft.projectId : undefined)}
               chips={chips}
               footnote={footnote}
             />

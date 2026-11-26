@@ -8,8 +8,13 @@ const serverSchema = z.object({
   GEMINI_API_KEY: z.string().trim().min(1).optional(),
   GEMINI_DEFAULT_MODEL: modelId.default("gemini-3.5-flash"),
   GEMINI_FAST_MODEL: modelId.default("gemini-3.5-flash-lite"),
+  GROQ_API_KEY: z.string().trim().min(1).optional(),
+  GROQ_CHAT_MODEL: z.string().trim().min(1).default("openai/gpt-oss-20b"),
+  OPENROUTER_API_KEY: z.string().trim().min(1).optional(),
+  OPENROUTER_CHAT_MODEL: z.string().trim().min(1).default("openrouter/free"),
+  OPENCODE_API_KEY: z.string().trim().min(1).optional(),
+  OPENCODE_CHAT_MODEL: z.string().trim().min(1).default("kimi-k3"),
   SUPABASE_SECRET_KEY: z.string().min(1).optional(),
-  RATE_LIMIT_CHAT_PER_MINUTE: z.coerce.number().int().positive().default(20),
 });
 
 export type ServerEnv = z.infer<typeof serverSchema>;
@@ -27,6 +32,9 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
     ...source,
     // Treat empty strings from local env files as "not set".
     GEMINI_API_KEY: source.GEMINI_API_KEY || undefined,
+    GROQ_API_KEY: source.GROQ_API_KEY || undefined,
+    OPENROUTER_API_KEY: source.OPENROUTER_API_KEY || undefined,
+    OPENCODE_API_KEY: source.OPENCODE_API_KEY || undefined,
     SUPABASE_SECRET_KEY: source.SUPABASE_SECRET_KEY || undefined,
   });
   if (!parsed.success) {

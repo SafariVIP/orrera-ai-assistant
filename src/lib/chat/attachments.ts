@@ -6,13 +6,16 @@ type FileLike = { name: string; size: number; lastModified?: number };
 export type ValidationResult<F extends FileLike> = { accepted: F[]; problems: string[] };
 
 const extensionOf = (name: string) => {
+  if (name.toLowerCase().endsWith(".env.example")) return ".env.example";
   const dot = name.lastIndexOf(".");
   return dot === -1 ? "" : name.slice(dot).toLowerCase();
 };
 
+const ALLOWED_EXTENSIONS = new Set(ATTACHMENT_LIMITS.accept.split(",").filter((value) => value.startsWith(".")).map((value) => value.toLowerCase()));
+
 /**
  * Client-side pre-checks for files added to the composer. These improve feedback
- * only; the server re-validates type, size and content in Part 3.
+ * only; the server re-validates type, size and content.
  */
 export function validateFiles<F extends FileLike>(existing: readonly FileLike[], incoming: readonly F[]): ValidationResult<F> {
   const accepted: F[] = [];
@@ -22,8 +25,11 @@ export function validateFiles<F extends FileLike>(existing: readonly FileLike[],
 
   for (const file of incoming) {
     const id = `${file.name}:${file.size}:${file.lastModified ?? 0}`;
-    if ((ATTACHMENT_LIMITS.blockedExtensions as readonly string[]).includes(extensionOf(file.name))) {
+    const extension = extensionOf(file.name);
+    if ((ATTACHMENT_LIMITS.blockedExtensions as readonly string[]).includes(extension)) {
       problems.push(`${file.name}: this file type isn't allowed.`);
+    } else if (!ALLOWED_EXTENSIONS.has(extension)) {
+      problems.push(`${file.name}: this file type isn't supported.`);
     } else if (file.size === 0) {
       problems.push(`${file.name}: the file is empty.`);
     } else if (file.size > ATTACHMENT_LIMITS.maxBytes) {

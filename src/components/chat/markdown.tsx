@@ -12,6 +12,9 @@ import {
 } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import type { Pluggable } from "unified";
 import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
 
@@ -56,7 +59,8 @@ function Table({ children }: ComponentPropsWithoutRef<"table"> & NodeProp) {
 }
 
 const components = { pre: Pre, a: Anchor, table: Table };
-const remarkPlugins = [remarkGfm];
+const remarkPlugins = [remarkGfm, remarkMath];
+const rehypePlugins: Pluggable[] = [[rehypeKatex, { throwOnError: false, strict: "ignore" }]];
 
 /**
  * Renders assistant Markdown (GitHub flavoured). react-markdown never renders raw HTML
@@ -77,7 +81,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   return (
     <MarkdownContext.Provider value={value}>
       <div className={cn("prose-chat", streaming && "stream-caret")}>
-        <Markdown remarkPlugins={remarkPlugins} components={components}>
+        <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
           {text}
         </Markdown>
       </div>

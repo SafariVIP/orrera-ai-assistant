@@ -9,7 +9,7 @@ import type { Database } from "@/types/database";
  * Per-request server client for Server Components, Route Handlers and
  * Server Actions. Create a new one per request; never share across requests.
  */
-export async function createClient() {
+export async function createClient(signal?: AbortSignal) {
   const env = publicEnv();
   const cookieStore = await cookies();
 
@@ -17,6 +17,10 @@ export async function createClient() {
     env.NEXT_PUBLIC_SUPABASE_URL,
     env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
     {
+      ...(signal ? { global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      }) } } : {}),
       cookies: {
         getAll() {
           return cookieStore.getAll();

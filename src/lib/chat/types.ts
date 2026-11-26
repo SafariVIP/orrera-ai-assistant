@@ -1,7 +1,9 @@
+import type { WebSource } from "@/lib/web/types";
+
 export type Role = "user" | "assistant";
 export type MessageStatus = "done" | "streaming" | "error" | "stopped";
 
-export type AttachmentMeta = { id: string; name: string; size: number; type: string };
+export type AttachmentMeta = { id: string; name: string; size: number; type: string; projectId?: string };
 export type MessageError = { code: string; message: string };
 
 export type Message = {
@@ -13,6 +15,12 @@ export type Message = {
   error?: MessageError;
   attachments?: AttachmentMeta[];
   model?: string;
+  webSearch?: boolean;
+  sources?: WebSource[];
+  searchQueries?: string[];
+  searchRetrievedAt?: string;
+  /** Rendered only in the live response; search suggestions are intentionally not persisted. */
+  searchSuggestionsHtml?: string;
 };
 
 export type Conversation = {
@@ -70,9 +78,12 @@ export type ServiceStatus = {
   /** UI preview mode (development only; no auth, no persistence server-side). */
   preview: boolean;
   supabase: boolean;
+  ai: boolean;
   gemini: boolean;
   /** Local development chat uses Gemini directly while history remains in localStorage. */
   localChat: boolean;
+  /** Account deletion is available when the server-side Supabase secret key is configured. */
+  accountDeletion?: boolean;
 };
 
 export type ModelChoice = {
@@ -83,6 +94,7 @@ export type ModelChoice = {
 };
 
 export type ShellUser = {
+  id: string | null;
   name: string;
   email: string | null;
   avatarUrl: string | null;

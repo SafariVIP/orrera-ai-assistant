@@ -14,14 +14,14 @@ export function describeChatError(code: string, serverMessage?: string): ChatErr
     case "PREVIEW_MODE":
       return {
         title: "Replies are off in preview mode",
-        body: "Add your Supabase and Gemini keys to .env.local to chat for real. Everything else in the interface works as normal.",
+        body: "Add your Supabase and an AI provider key to .env.local to chat for real. Everything else in the interface works as normal.",
         canRetry: false,
         needsSignIn: false,
       };
     case "GEMINI_MISSING":
       return {
-        title: "Gemini isn't configured yet",
-        body: "Set GEMINI_API_KEY in .env.local and restart the dev server, then retry.",
+        title: "Orrera AI isn't configured yet",
+        body: "Set an AI provider key in .env.local and restart the dev server, then retry.",
         canRetry: true,
         needsSignIn: false,
       };
@@ -43,6 +43,13 @@ export function describeChatError(code: string, serverMessage?: string): ChatErr
       return {
         title: "Too many requests",
         body: "You're sending messages quickly. Wait a moment, then retry.",
+        canRetry: true,
+        needsSignIn: false,
+      };
+    case "RATE_LIMIT_UNAVAILABLE":
+      return {
+        title: "Request protection is unavailable",
+        body: "The service could not check this request safely. Try again shortly.",
         canRetry: true,
         needsSignIn: false,
       };
@@ -70,10 +77,31 @@ export function describeChatError(code: string, serverMessage?: string): ChatErr
         canRetry: true,
         needsSignIn: false,
       };
+    case "FILE_PROCESSING":
+      return {
+        title: "A file could not be analyzed",
+        body: serverMessage || "Check that the file is valid and try again.",
+        canRetry: true,
+        needsSignIn: false,
+      };
+    case "FILES_REQUIRE_AUTH":
+      return {
+        title: "Sign in to analyze files",
+        body: serverMessage || "Files are stored in your private account library.",
+        canRetry: false,
+        needsSignIn: true,
+      };
+    case "TOO_MANY_ATTACHMENTS":
+      return {
+        title: "Too many files for one request",
+        body: serverMessage || "Remove some files and try again.",
+        canRetry: false,
+        needsSignIn: false,
+      };
     case "CONFIGURATION":
       return {
         title: "The AI service isn't set up correctly",
-        body: "Check GEMINI_API_KEY and the model IDs in .env.local (run npm run check:gemini).",
+        body: "Check the AI provider keys and model IDs in .env.local, then retry.",
         canRetry: true,
         needsSignIn: false,
       };

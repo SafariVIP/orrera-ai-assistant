@@ -73,6 +73,27 @@ test("send creates a titled conversation, streams the reply and finishes", async
   assert.equal(calls[0]?.model, "gem");
 });
 
+test("search messages keep grounding citations and only keep search suggestions in live memory", async () => {
+  const { store, storage, calls } = setup(async function* () {
+    yield { type: "start", model: "gem-test", requestId: "req" };
+    yield { type: "text", text: "Current answer [1](https://example.org/source)" };
+    yield { type: "sources", sources: [{ id: 1, title: "Official source", url: "https://example.org/source", domain: "example.org" }], queries: ["current information"], retrievedAt: "2026-11-25T00:00:00.000Z", suggestionsHtml: "transient Google search suggestions" };
+    yield { type: "done" };
+  });
+  const out = store.send({ text: "What is current?", webSearch: true, backend: "ready" });
+  assert.ok(out.ok);
+  await out.done;
+  const assistant = store.getState().conversations[0]?.messages[1];
+  assert.equal(assistant?.webSearch, true);
+  assert.equal(assistant?.sources?.[0]?.url, "https://example.org/source");
+  assert.deepEqual(assistant?.searchQueries, ["current information"]);
+  assert.equal(assistant?.searchSuggestionsHtml, "transient Google search suggestions");
+  assert.equal(calls[0]?.webSearch, true);
+  const saved = [...storage.data.values()].join("\n");
+  assert.match(saved, /example\.org\/source/);
+  assert.doesNotMatch(saved, /transient Google search suggestions/);
+});
+
 test("follow-up messages include the earlier turns", async () => {
   const { store, calls } = setup(reply("ok"));
   const first = store.send({ text: "one", backend: "ready" });
