@@ -3,7 +3,9 @@ import "server-only";
 import type { Content, Part } from "@google/genai";
 import { getGenAI } from "@/lib/ai/client";
 import { buildProviderSystemInstruction } from "@/lib/ai/instructions";
+import { firstTokenTimeoutMs, thinkingBudgetFor } from "@/lib/ai/attempt-policy";
 import { serverEnv } from "@/lib/env/server";
+import { logger } from "@/lib/logger";
 
 export type ProviderMessage = { role: "user" | "model"; content: string; fileParts?: Part[] };
 export type ProviderChunk = { text?: string; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } };
@@ -117,16 +119,8 @@ export async function collectProviderText(stream: AsyncIterable<ProviderChunk>):
   return text;
 }
 
-/**
- * How long one provider attempt may take to produce its first text before the
- * next model/provider is tried. Without this a stalled call used to consume the
- * whole 50 s stream budget and the user saw nothing.
- */
-export const FIRST_TOKEN_TIMEOUT_MS = 8_000;
 /** Pause before the single retry of a transient (5xx) Gemini failure. */
 const TRANSIENT_RETRY_BASE_MS = 350;
-/** Messages at or under this length (and without files) skip hidden "thinking". */
-const SHORT_PROMPT_CHARS = 280;
 
 function errorStatus(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null) return undefined;
@@ -153,18 +147,14 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * Thinking budget for a Gemini call. Flash-class models reason silently before
- * the first word by default, which makes a plain "hello" take seconds. Short,
- * file-free prompts turn thinking off; GEMINI_THINKING_BUDGET overrides it
- * (-1 = model default, 0 = off, N = token budget).
- */
-function thinkingBudgetFor(messages: ProviderMessage[], override?: number): number | undefined {
-  if (override !== undefined) return override === -1 ? undefined : override;
-  if (messages.some((message) => message.fileParts?.length)) return undefined;
-  const last = [...messages].reverse().find((message) => message.role === "user");
-  const total = messages.reduce((sum, message) => sum + message.content.length, 0);
-  return last && last.content.length <= SHORT_PROMPT_CHARS && total <= SHORT_PROMPT_CHARS * 6 ? 0 : undefined;
+/** Records a failed attempt and logs which provider failed and why (status only, never provider text). */
+function recordFailure(failures: Array<{ provider: string; error: unknown }>, provider: string, error: unknown) {
+  failures.push({ provider, error });
+  logger.warn("ai_provider_attempt_failed", {
+    provider,
+    status: errorStatus(error) ?? null,
+    errorName: error instanceof Error ? error.name : "unknown",
+  });
 }
 
 /**
@@ -173,6 +163,7 @@ function thinkingBudgetFor(messages: ProviderMessage[], override?: number): numb
  */
 async function runAttempt(
   parent: AbortSignal,
+  timeoutMs: number,
   start: (signal: AbortSignal) => Promise<AsyncIterable<ProviderChunk>>,
 ): Promise<AsyncIterable<ProviderChunk>> {
   const local = new AbortController();
@@ -182,7 +173,7 @@ async function runAttempt(
   const timer = setTimeout(() => {
     timedOut = true;
     local.abort();
-  }, FIRST_TOKEN_TIMEOUT_MS);
+  }, timeoutMs);
   try {
     return await preflightStream(await start(local.signal));
   } catch (error) {
@@ -210,6 +201,7 @@ export async function generateWithProviderFallback(input: {
   const failures: Array<{ provider: string; error: unknown }> = [];
   const supportsTextFallback = input.messages.every((message) => !message.fileParts?.length);
   const geminiModels = [...new Set(input.models?.length ? input.models : [input.model])];
+  const firstTokenTimeout = firstTokenTimeoutMs(input.messages);
 
   if (env.GEMINI_API_KEY) {
     const contents = toGeminiContents(input.messages);
@@ -219,7 +211,7 @@ export async function generateWithProviderFallback(input: {
       let retriedTransient = false;
       for (;;) {
         try {
-          return await runAttempt(input.signal, (signal) => getGenAI().models.generateContentStream({
+          return await runAttempt(input.signal, firstTokenTimeout, (signal) => getGenAI().models.generateContentStream({
             model,
             contents,
             config: {
@@ -241,7 +233,7 @@ export async function generateWithProviderFallback(input: {
             if (input.signal.aborted) throw error;
             continue;
           }
-          failures.push({ provider: `Gemini (${model})`, error });
+          recordFailure(failures, `Gemini (${model})`, error);
           break;
         }
       }
@@ -258,10 +250,10 @@ export async function generateWithProviderFallback(input: {
     for (const attempt of attempts) {
       if (!attempt.key) continue;
       try {
-        return await runAttempt(input.signal, (signal) => openAICompatibleStream({ ...attempt, apiKey: attempt.key as string, messages, signal }));
+        return await runAttempt(input.signal, firstTokenTimeout, (signal) => openAICompatibleStream({ ...attempt, apiKey: attempt.key as string, messages, signal }));
       } catch (error) {
         if (input.signal.aborted) throw error;
-        failures.push({ provider: attempt.name, error });
+        recordFailure(failures, attempt.name, error);
       }
     }
   }
