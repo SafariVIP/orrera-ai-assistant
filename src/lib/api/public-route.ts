@@ -9,6 +9,8 @@ import { rateLimiter, type RateLimitScope } from "@/lib/api/rate-limit";
 import { logger } from "@/lib/logger";
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
+/** All guests combined may make at most this many times one client's per-window allowance. */
+const GUEST_SHARED_MULTIPLIER = 5;
 
 export type PublicRouteContext<TBody> = { request: NextRequest; body: TBody; requestId: string };
 
@@ -31,8 +33,12 @@ export function publicRoute<TBody = undefined>(
         const { name, max, windowMs } = options.rateLimit;
         const key = `${name}:${getClientIdentifier(request.headers)}`;
         const result = await rateLimiter.limit(key, max, windowMs);
-        if (!result.success) {
-          const retryAfter = Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1000));
+        // Client addresses come from headers a caller may be able to forge, so also cap all
+        // guests together. Rotating fake IPs can then no longer exceed the shared ceiling.
+        const shared = await rateLimiter.limit(`${name}:all-guests`, max * GUEST_SHARED_MULTIPLIER, windowMs);
+        if (!result.success || !shared.success) {
+          const resetAt = !result.success ? result.resetAt : shared.resetAt;
+          const retryAfter = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
           throw new AppError("RATE_LIMITED", "Too many requests. Please wait a moment.", undefined, {
             "retry-after": String(retryAfter),
           });
