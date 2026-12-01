@@ -1,4 +1,4 @@
-# Orrery Gemini Assistant
+# Orrera Gemini Assistant
 
 A Next.js application for Gemini chat, private document analysis, grounded web research, six AI workspaces, and voice interaction. Authentication, persistence, uploads, and rate limits use Supabase.
 

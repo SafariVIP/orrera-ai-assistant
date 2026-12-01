@@ -106,7 +106,7 @@ Streaming endpoints send errors that occur after headers as an SSE event `{ "typ
 - Single server-only client (`lib/ai/client.ts`).
 - Model allowlist (`lib/ai/models.ts`) driven by env: `GEMINI_DEFAULT_MODEL` (default `gemini-3.5-flash`) and `GEMINI_FAST_MODEL` (default `gemini-3.5-flash-lite`). `npm run check:gemini` checks the configured key against Google's model list and makes a small real request with the default model. Clients can only choose IDs on the configured list.
 - Stateless calls: the server receives a validated, recent conversation window from the account store on each turn. Older turns are trimmed from the request at a 96,000-character budget; the saved conversation itself stays intact.
-- System instructions are composed on the server from Orrery defaults, workspace/project/custom context, and a final server safety boundary. Client context is encoded as data and cannot configure tools or provider credentials.
+- System instructions are composed on the server from Orrera defaults, workspace/project/custom context, and a final server safety boundary. Client context is encoded as data and cannot configure tools or provider credentials.
 - Capabilities by phase: streaming chat, system instructions, structured output (JSON schema from Zod), function calling, Google Search grounding, file understanding via the Files API, image generation, Live API for voice. Each capability is a flag in the model registry.
 - Model lifecycle: Google deprecates and reroutes model IDs on short notice (2.0, 3 Pro Preview and early 3.x IDs are shut down or rerouted; 2.5 Flash/Pro reroute from 1 Dec 2026). IDs therefore live in env, never in code paths.
 

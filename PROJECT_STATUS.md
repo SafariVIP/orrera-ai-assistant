@@ -161,7 +161,7 @@ The persistence codecs and request schemas have focused tests for ownership-fiel
 
 An original, responsive interface for the platform. Everything below is implemented in code; see "Verification" for exactly what has and has not been run.
 
-- **Brand and design system** — placeholder name **Orrery** (one file: `src/config/brand.ts`), an original animated mark (a ring and a satellite ring, interlaced, with a lens of light where they overlap), a jade + amber accent pair on warm "Paper" (light) and deep "Obsidian" (dark) surfaces, Geist + Instrument Serif + Geist Mono, 1.6px icon strokes, semantic tokens in `src/app/globals.css`, reusable primitives in `src/components/ui/`.
+- **Brand and design system** — placeholder name **Orrera** (one file: `src/config/brand.ts`), an original animated mark (a ring and a satellite ring, interlaced, with a lens of light where they overlap), a jade + amber accent pair on warm "Paper" (light) and deep "Obsidian" (dark) surfaces, Geist + Instrument Serif + Geist Mono, 1.6px icon strokes, semantic tokens in `src/app/globals.css`, reusable primitives in `src/components/ui/`.
 - **Home** — animated mark with glow, time-of-day greeting, large rounded composer (attach, model picker, web-search toggle, dictation, send/stop), six capability shortcuts, rotating suggestion cards, slow aurora + dot grid + grain background.
 - **Chat** — home and conversations are one persistent surface: the composer glides from the middle of the page to the bottom when the first message is sent. Markdown with GitHub tables/task lists, themed code blocks with copy/save, streaming with stop and regenerate, scroll-to-latest, honest error states.
 - **Shell** — collapsible sidebar (icon rail on desktop, swipe-to-close drawer below 1024px), New chat, command palette (search conversations and actions), grouped history with rename/pin/export/delete, Projects / Library / Explore / Settings, user menu, theme toggle with a circular-reveal transition, keyboard shortcuts.
@@ -175,7 +175,7 @@ An original, responsive interface for the platform. Everything below is implemen
 - **Server-side Gemini service** — uses the official `@google/genai` SDK behind `server-only`; `GEMINI_API_KEY` stays in `.env.local` and is never sent to client code. Defaults are `gemini-3.5-flash` and `gemini-3.5-flash-lite`; both were listed and exercised with the configured key.
 - **Real SSE chat** — `/api/chat` forwards validated ordered history, selected model, and composed instructions to Gemini, then forwards actual provider chunks. The client requires a valid start and completion event, handles partial/malformed streams, errors, and cancellation. Existing stop and regenerate controls continue to use the local conversation store.
 - **Development without Supabase** — local development can use the existing localStorage store and IP-limited guest chat route when UI preview is enabled. Production chat uses the Supabase-authenticated route added in Part 4.
-- **Context and instructions** — request history is limited to 96,000 characters while saved conversations stay intact. Orrery defaults, workspace/project/custom context, and a server safety boundary are combined server-side.
+- **Context and instructions** — request history is limited to 96,000 characters while saved conversations stay intact. Orrera defaults, workspace/project/custom context, and a server safety boundary are combined server-side.
 - **Reliability and security** — message/model/history validation, model allowlist, 50-second provider timeout, client abort propagation, safe error mapping, and request rate limiting. Markdown still uses the existing safe renderer without raw HTML.
 
 ### Part 3 files
@@ -195,7 +195,7 @@ Added model/environment config, instruction composition, safe provider-error map
 | `npm run check` | **Pass** — TypeScript, ESLint, and 98/98 unit tests. |
 | `npm run build` | **Pass** — actual Next.js production build. |
 | `npm run check:gemini` | **Pass** — key accepted, both configured models listed, real default-model request succeeded. |
-| Local `POST /api/chat` without Supabase auth | **Pass** — HTTP 200 SSE returned `start`, two genuine `text` events, and `done`; response text was `Orrery ready.` |
+| Local `POST /api/chat` without Supabase auth | **Pass** — HTTP 200 SSE returned `start`, two genuine `text` events, and `done`; response text was `Orrera ready.` |
 | Browser composer smoke | **Pass** — sent a synthetic prompt, saw the real reply and active model in the thread, then reloaded and saw it restored from localStorage. |
 | `/api/health` | Gemini configured; Supabase not configured. This confirmed the local guest path rather than the authenticated path. |
 
@@ -259,7 +259,7 @@ Additive or minimal:
 
 - Not yet installed or compiled against real package types (see checklist). Dependency ranges added in Part 2 are caret ranges: `react-markdown ^10`, `remark-gfm ^4`, `highlight.js ^11`, `@radix-ui/react-{dialog,dropdown-menu,tooltip}`, `tsx`. Pin after first install via the lockfile.
 - Supabase migrations 0001–0003 and signed-in data sync were verified against the configured project. Registration, password recovery, logout, and two-user isolation still need separate live checks.
-- The product name **Orrery is a placeholder**; run a trademark check before launch. Changing it is one line, and storage keys use `BRAND.storageNamespace` (`assistant`), so renaming does not reset users' data.
+- The product name **Orrera is a placeholder**; run a trademark check before launch. Changing it is one line, and storage keys use `BRAND.storageNamespace` (`assistant`), so renaming does not reset users' data.
 - Fonts load from Google Fonts at build time (`next/font`).
 - The theme switch uses the View Transitions API where available and falls back to a colour fade elsewhere.
 - Dictation needs a Chromium/Safari-class browser and microphone permission (`Permissions-Policy` already allows `microphone=(self)`).
@@ -269,4 +269,4 @@ Additive or minimal:
 
 ## Technical decisions
 
-See docs/ARCHITECTURE.md §11. New in Part 2: Orrery placeholder brand centralised in config; UI preview mode that is impossible in production; a client-side chat store with account persistence added in Part 4; `history.pushState` for the first-send URL change (no server round trip) with an optimistic active-conversation override; sidebar and theme state applied by an inline script + CSS so there is no flash; Radix primitives for accessibility with Motion for animation; `react-markdown` (no raw HTML) + `highlight.js` core with a small language set; capability flags (`src/config/capabilities.ts`) so controls never promise what the backend cannot do yet.
+See docs/ARCHITECTURE.md §11. New in Part 2: Orrera placeholder brand centralised in config; UI preview mode that is impossible in production; a client-side chat store with account persistence added in Part 4; `history.pushState` for the first-send URL change (no server round trip) with an optimistic active-conversation override; sidebar and theme state applied by an inline script + CSS so there is no flash; Radix primitives for accessibility with Motion for animation; `react-markdown` (no raw HTML) + `highlight.js` core with a small language set; capability flags (`src/config/capabilities.ts`) so controls never promise what the backend cannot do yet.

@@ -2,7 +2,7 @@
 
 import { motion } from "motion/react";
 import Link from "next/link";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Bookmark, BookmarkCheck, Check, CircleAlert, Copy, File, FileText, ImageIcon, RotateCcw, Square } from "@/components/icons";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { Button } from "@/components/ui/button";
@@ -39,7 +39,15 @@ function AttachmentChip({ file }: { file: AttachmentMeta }) {
   );
 }
 
+/** After this long with no text, tell the user the app is still working instead of looking frozen. */
+const SLOW_REPLY_MS = 6_000;
+
 export function ThinkingIndicator({ label = "Thinking…" }: { label?: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SLOW_REPLY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   return (
     <div role="status" className="flex items-center gap-2.5 py-2 text-sm text-muted-foreground">
       <span className="flex items-center gap-1" aria-hidden="true">
@@ -47,7 +55,7 @@ export function ThinkingIndicator({ label = "Thinking…" }: { label?: string })
           <span key={i} className="thinking-dot" style={{ animationDelay: `${i * 0.16}s` }} />
         ))}
       </span>
-      <span>{label}</span>
+      <span>{slow ? "Still working — this is taking longer than usual. Trying another model if needed…" : label}</span>
     </div>
   );
 }
