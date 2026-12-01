@@ -4,6 +4,7 @@ import type { Content, Part } from "@google/genai";
 import { getGenAI } from "@/lib/ai/client";
 import { buildProviderSystemInstruction } from "@/lib/ai/instructions";
 import { serverEnv } from "@/lib/env/server";
+import { logger } from "@/lib/logger";
 
 export type ProviderMessage = { role: "user" | "model"; content: string; fileParts?: Part[] };
 export type ProviderChunk = { text?: string; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } };
@@ -167,6 +168,16 @@ function thinkingBudgetFor(messages: ProviderMessage[], override?: number): numb
   return last && last.content.length <= SHORT_PROMPT_CHARS && total <= SHORT_PROMPT_CHARS * 6 ? 0 : undefined;
 }
 
+/** Records a failed attempt and logs which provider failed and why (status only, never provider text). */
+function recordFailure(failures: Array<{ provider: string; error: unknown }>, provider: string, error: unknown) {
+  failures.push({ provider, error });
+  logger.warn("ai_provider_attempt_failed", {
+    provider,
+    status: errorStatus(error) ?? null,
+    errorName: error instanceof Error ? error.name : "unknown",
+  });
+}
+
 /**
  * Runs one provider attempt with its own first-token deadline. The attempt's
  * signal stays linked to the request signal for the life of the stream.
@@ -241,7 +252,7 @@ export async function generateWithProviderFallback(input: {
             if (input.signal.aborted) throw error;
             continue;
           }
-          failures.push({ provider: `Gemini (${model})`, error });
+          recordFailure(failures, `Gemini (${model})`, error);
           break;
         }
       }
@@ -261,7 +272,7 @@ export async function generateWithProviderFallback(input: {
         return await runAttempt(input.signal, (signal) => openAICompatibleStream({ ...attempt, apiKey: attempt.key as string, messages, signal }));
       } catch (error) {
         if (input.signal.aborted) throw error;
-        failures.push({ provider: attempt.name, error });
+        recordFailure(failures, attempt.name, error);
       }
     }
   }

@@ -112,3 +112,11 @@ Keep test data synthetic. Delete test users and uploaded files when finished.
 ## 8. Release limits to disclose
 
 See [PROJECT_STATUS.md](../PROJECT_STATUS.md) for dated checks. Known open gates include live Google Search citation/source verification when provider quota is available, authenticated signup/recovery/logout and cross-user isolation checks, browser/device QA, migration 0004 on the hosted project, and production deployment smoke tests. A successful local build does not clear those gates.
+
+## Privacy: fallback AI providers
+
+Chats go to Google Gemini first. If Gemini is busy, slow or over quota and any of `GROQ_API_KEY`, `OPENROUTER_API_KEY` or `OPENCODE_API_KEY` is set, the plain-text conversation (never uploaded files) is sent to that provider instead. Those services have their own privacy terms, and free or "free-router" tiers may log prompts. Leave those keys empty if every message must stay with Google, and mention the fallback in your privacy policy if you enable it.
+
+## Guest (signed-out) access
+
+In production the AI routes require sign-in. `ALLOW_GUEST_AI=true` re-enables guests. Guest limits are per-process and keyed on request headers, so use guests only behind a platform that sets the client address itself (for example Vercel), put a bot challenge such as Cloudflare Turnstile in front, and move the limiter to a shared store before heavy use.
