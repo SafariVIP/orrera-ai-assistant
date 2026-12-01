@@ -3,6 +3,7 @@ import "server-only";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { AppError, errorResponse } from "@/lib/api/errors";
+import { guestAccessAllowed } from "@/lib/api/guest-policy";
 import { getClientIdentifier } from "@/lib/api/client-identifier";
 import { rateLimiter, type RateLimitScope } from "@/lib/api/rate-limit";
 import { logger } from "@/lib/logger";
@@ -25,6 +26,7 @@ export function publicRoute<TBody = undefined>(
   return async function route(request: NextRequest): Promise<Response> {
     const requestId = crypto.randomUUID();
     try {
+      if (!guestAccessAllowed()) throw new AppError("UNAUTHORIZED", "Please sign in to continue.");
       if (options.rateLimit) {
         const { name, max, windowMs } = options.rateLimit;
         const key = `${name}:${getClientIdentifier(request.headers)}`;

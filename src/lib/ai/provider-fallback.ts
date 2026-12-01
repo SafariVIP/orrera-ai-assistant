@@ -118,9 +118,86 @@ export async function collectProviderText(stream: AsyncIterable<ProviderChunk>):
 }
 
 /**
+ * How long one provider attempt may take to produce its first text before the
+ * next model/provider is tried. Without this a stalled call used to consume the
+ * whole 50 s stream budget and the user saw nothing.
+ */
+export const FIRST_TOKEN_TIMEOUT_MS = 8_000;
+/** Pause before the single retry of a transient (5xx) Gemini failure. */
+const TRANSIENT_RETRY_BASE_MS = 350;
+/** Messages at or under this length (and without files) skip hidden "thinking". */
+const SHORT_PROMPT_CHARS = 280;
+
+function errorStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const status = (error as { status?: unknown }).status;
+  return typeof status === "number" ? status : undefined;
+}
+
+/** 500/502/503/504 are usually momentary overload; 429 is quota, so it moves on instead of retrying. */
+function isTransient(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/**
+ * Thinking budget for a Gemini call. Flash-class models reason silently before
+ * the first word by default, which makes a plain "hello" take seconds. Short,
+ * file-free prompts turn thinking off; GEMINI_THINKING_BUDGET overrides it
+ * (-1 = model default, 0 = off, N = token budget).
+ */
+function thinkingBudgetFor(messages: ProviderMessage[], override?: number): number | undefined {
+  if (override !== undefined) return override === -1 ? undefined : override;
+  if (messages.some((message) => message.fileParts?.length)) return undefined;
+  const last = [...messages].reverse().find((message) => message.role === "user");
+  const total = messages.reduce((sum, message) => sum + message.content.length, 0);
+  return last && last.content.length <= SHORT_PROMPT_CHARS && total <= SHORT_PROMPT_CHARS * 6 ? 0 : undefined;
+}
+
+/**
+ * Runs one provider attempt with its own first-token deadline. The attempt's
+ * signal stays linked to the request signal for the life of the stream.
+ */
+async function runAttempt(
+  parent: AbortSignal,
+  start: (signal: AbortSignal) => Promise<AsyncIterable<ProviderChunk>>,
+): Promise<AsyncIterable<ProviderChunk>> {
+  const local = new AbortController();
+  const onParentAbort = () => local.abort(parent.reason);
+  parent.addEventListener("abort", onParentAbort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    local.abort();
+  }, FIRST_TOKEN_TIMEOUT_MS);
+  try {
+    return await preflightStream(await start(local.signal));
+  } catch (error) {
+    parent.removeEventListener("abort", onParentAbort);
+    if (timedOut && !parent.aborted) throw statusError(408, "The provider did not respond in time.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Starts with the selected primary model (and any additional Gemini models in
  * order), then tries configured text providers. This lets callers survive a
- * single model or provider being busy or over quota.
+ * single model or provider being busy, slow or over quota.
  */
 export async function generateWithProviderFallback(input: {
   model: string;
@@ -135,17 +212,38 @@ export async function generateWithProviderFallback(input: {
   const geminiModels = [...new Set(input.models?.length ? input.models : [input.model])];
 
   if (env.GEMINI_API_KEY) {
+    const contents = toGeminiContents(input.messages);
+    const systemInstruction = buildProviderSystemInstruction(input.systemInstruction);
     for (const model of geminiModels) {
-      try {
-        const stream = await getGenAI().models.generateContentStream({
-          model,
-          contents: toGeminiContents(input.messages),
-          config: { systemInstruction: buildProviderSystemInstruction(input.systemInstruction), abortSignal: input.signal },
-        });
-        return await preflightStream(stream);
-      } catch (error) {
-        if (input.signal.aborted) throw error;
-        failures.push({ provider: `Gemini (${model})`, error });
+      let thinkingBudget = thinkingBudgetFor(input.messages, env.GEMINI_THINKING_BUDGET);
+      let retriedTransient = false;
+      for (;;) {
+        try {
+          return await runAttempt(input.signal, (signal) => getGenAI().models.generateContentStream({
+            model,
+            contents,
+            config: {
+              systemInstruction,
+              abortSignal: signal,
+              ...(thinkingBudget !== undefined ? { thinkingConfig: { thinkingBudget } } : {}),
+            },
+          }));
+        } catch (error) {
+          if (input.signal.aborted) throw error;
+          // Some models reject a thinking budget; repeat once without it.
+          if (errorStatus(error) === 400 && thinkingBudget !== undefined) {
+            thinkingBudget = undefined;
+            continue;
+          }
+          if (isTransient(error) && !retriedTransient) {
+            retriedTransient = true;
+            await sleep(TRANSIENT_RETRY_BASE_MS + Math.random() * 450, input.signal);
+            if (input.signal.aborted) throw error;
+            continue;
+          }
+          failures.push({ provider: `Gemini (${model})`, error });
+          break;
+        }
       }
     }
   }
@@ -160,8 +258,7 @@ export async function generateWithProviderFallback(input: {
     for (const attempt of attempts) {
       if (!attempt.key) continue;
       try {
-        const stream = await openAICompatibleStream({ ...attempt, apiKey: attempt.key, messages, signal: input.signal });
-        return await preflightStream(stream);
+        return await runAttempt(input.signal, (signal) => openAICompatibleStream({ ...attempt, apiKey: attempt.key as string, messages, signal }));
       } catch (error) {
         if (input.signal.aborted) throw error;
         failures.push({ provider: attempt.name, error });
