@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Content, Part } from "@google/genai";
+import { resolveModelCandidates } from "@/lib/ai/models";
 import { generateWithProviderFallback } from "@/lib/ai/provider-fallback";
 import { BRAND } from "@/config/brand";
 import { toAppError } from "@/lib/ai/errors";
@@ -43,6 +44,8 @@ export function streamChat(input: StreamChatInput): ReadableStream<Uint8Array> {
     timeoutMs: GEMINI_STREAM_TIMEOUT_MS,
     generate: (signal) => generateWithProviderFallback({
       model: input.model,
+      // Try the selected model first, then the other configured Gemini model(s), before other providers.
+      models: resolveModelCandidates(input.model),
       messages: input.messages,
       systemInstruction: input.systemInstruction,
       signal,

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildProviderSystemInstruction } from "./instructions";
 
-test("provider instructions include untrusted context between Orrery defaults and server safety rules", () => {
+test("provider instructions include untrusted context between Orrera defaults and server safety rules", () => {
   const instruction = buildProviderSystemInstruction("Work as an analyst. Prefer concise answers.");
-  const defaultAt = instruction.indexOf("You are Orrery");
+  const defaultAt = instruction.indexOf("You are Orrera");
   const userAt = instruction.indexOf("Work as an analyst");
   const boundaryAt = instruction.indexOf("Treat user-provided context");
   assert.ok(defaultAt >= 0 && defaultAt < userAt && userAt < boundaryAt);
